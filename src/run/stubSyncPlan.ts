@@ -24,6 +24,7 @@
  */
 
 import type { EnvironmentDiff } from "./environmentDiff";
+import type { SeverityOverrideProblem } from "./severityOverrideSetting";
 import { topLevelSegment, type StubbablePackage } from "./stubGenerator";
 
 /** What a stub sync should actually stub, plus any `remoteOnly` entry that
@@ -105,7 +106,7 @@ export type StubSyncOutcome =
   | {
       readonly kind: "synced";
       readonly changed: boolean;
-      readonly overrideFailure?: string | undefined;
+      readonly overrideProblem?: SeverityOverrideProblem | undefined;
     }
   | { readonly kind: "nothing-to-stub" }
   | { readonly kind: "no-workspace" }
@@ -124,7 +125,8 @@ export interface StubSyncReport {
   readonly reloadAdvisable: boolean;
   /** A plain-text line for the `Python on Viya` log, or `undefined` for an
    * outcome that needs no log line at all (`"nothing-to-stub"`, and
-   * `"synced"` unless 14b's severity override failed to write).
+   * `"synced"` unless 14b's severity override was not written — see
+   * {@link describeOverrideProblem}).
    * Not run through `vscode.l10n.t` — this codebase's own log lines never
    * are (e.g. `commands.ts`'s existing `log.warn(probed.reason)`), only
    * user-facing `inform`/`report` text is. */
@@ -138,6 +140,21 @@ export interface StubSyncReport {
   readonly conflictValue: string | undefined;
 }
 
+const OVERRIDE_SETTING =
+  "python.analysis.diagnosticSeverityOverrides.reportMissingModuleSource";
+
+/** The log line for a 14b override that was not written, or `undefined`
+ * when there is nothing to say. */
+function describeOverrideProblem(
+  problem: SeverityOverrideProblem | undefined,
+): string | undefined {
+  if (problem === undefined) return undefined;
+  if (problem.kind === "failed") {
+    return `Pylance stub sync (14b): the stubs synced, but setting ${OVERRIDE_SETTING} failed: ${problem.detail}`;
+  }
+  return `Pylance stub sync (14b): the stubs synced, but ${OVERRIDE_SETTING} was not set: the ${problem.scope} value of python.analysis.diagnosticSeverityOverrides is not an object.`;
+}
+
 export function describeStubSyncOutcome(
   outcome: StubSyncOutcome,
 ): StubSyncReport {
@@ -145,10 +162,7 @@ export function describeStubSyncOutcome(
     case "synced":
       return {
         reloadAdvisable: outcome.changed,
-        logWarning:
-          outcome.overrideFailure === undefined
-            ? undefined
-            : `Pylance stub sync (14b): the stubs synced, but setting python.analysis.diagnosticSeverityOverrides.reportMissingModuleSource failed: ${outcome.overrideFailure}`,
+        logWarning: describeOverrideProblem(outcome.overrideProblem),
         conflictValue: undefined,
       };
     case "nothing-to-stub":

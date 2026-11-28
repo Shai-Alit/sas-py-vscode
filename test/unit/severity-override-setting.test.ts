@@ -4,8 +4,10 @@
 import assert from "node:assert/strict";
 
 import {
+  applySeverityOverride,
   decideSeverityOverride,
   type InspectedSeverityOverrides,
+  type SeverityOverridePort,
 } from "../../src/run/severityOverrideSetting";
 
 const UNSET: InspectedSeverityOverrides = {
@@ -106,13 +108,17 @@ describe("severityOverrideSetting.ts — 14b's stub-only warning guard", () => {
     for (const bad of ["none", 3, null, ["reportMissingModuleSource"]]) {
       assert.deepEqual(
         decideSeverityOverride({ ...UNSET, workspaceValue: bad }),
-        { kind: "unreadable" },
+        { kind: "unreadable", scope: "workspace" },
         `workspaceValue ${JSON.stringify(bad)}`,
       );
     }
     assert.deepEqual(
       decideSeverityOverride({ ...UNSET, globalValue: "none" }),
-      { kind: "unreadable" },
+      { kind: "unreadable", scope: "user" },
+    );
+    assert.deepEqual(
+      decideSeverityOverride({ ...UNSET, workspaceFolderValue: 1 }),
+      { kind: "unreadable", scope: "workspace folder" },
     );
   });
 
@@ -127,5 +133,90 @@ describe("severityOverrideSetting.ts — 14b's stub-only warning guard", () => {
         workspaceValue: { reportMissingModuleSource: "none" },
       },
     );
+  });
+});
+
+describe("severityOverrideSetting.ts — applySeverityOverride", () => {
+  /** A fake port that records every `update` and can be told to throw. */
+  function fakePort(
+    inspected: InspectedSeverityOverrides | undefined,
+    failWith?:
+      | { readonly on: "inspect"; readonly error: unknown }
+      | { readonly on: "update"; readonly error: Error },
+  ): { port: SeverityOverridePort; updates: unknown[] } {
+    const updates: unknown[] = [];
+    const port: SeverityOverridePort = {
+      inspect: () => {
+        if (failWith?.on === "inspect") throw failWith.error;
+        return inspected;
+      },
+      update: (value) => {
+        updates.push(value);
+        return failWith?.on === "update"
+          ? Promise.reject(failWith.error)
+          : Promise.resolve();
+      },
+    };
+    return { port, updates };
+  }
+
+  it("writes the merged workspace object once", async () => {
+    const { port, updates } = fakePort({
+      ...UNSET,
+      workspaceValue: { reportUnusedImport: "warning" },
+    });
+    assert.deepEqual(await applySeverityOverride(port), { kind: "written" });
+    assert.deepEqual(updates, [
+      { reportUnusedImport: "warning", reportMissingModuleSource: "none" },
+    ]);
+  });
+
+  it("treats a missing inspection as nothing set", async () => {
+    const { port, updates } = fakePort(undefined);
+    assert.deepEqual(await applySeverityOverride(port), { kind: "written" });
+    assert.deepEqual(updates, [{ reportMissingModuleSource: "none" }]);
+  });
+
+  it("does not write when the rule is already set", async () => {
+    const { port, updates } = fakePort({
+      ...UNSET,
+      globalValue: { reportMissingModuleSource: "warning" },
+    });
+    assert.deepEqual(await applySeverityOverride(port), {
+      kind: "already-set",
+    });
+    assert.deepEqual(updates, []);
+  });
+
+  it("does not write, and names the scope, when a value is not an object", async () => {
+    const { port, updates } = fakePort({ ...UNSET, workspaceValue: "none" });
+    assert.deepEqual(await applySeverityOverride(port), {
+      kind: "unreadable",
+      scope: "workspace",
+    });
+    assert.deepEqual(updates, []);
+  });
+
+  it("returns the message when the write rejects", async () => {
+    const { port } = fakePort(UNSET, {
+      on: "update",
+      error: new Error("Unable to write to Workspace Settings"),
+    });
+    assert.deepEqual(await applySeverityOverride(port), {
+      kind: "failed",
+      detail: "Unable to write to Workspace Settings",
+    });
+  });
+
+  it("returns the message when the read throws, including a non-Error", async () => {
+    const { port, updates } = fakePort(UNSET, {
+      on: "inspect",
+      error: "settings unavailable",
+    });
+    assert.deepEqual(await applySeverityOverride(port), {
+      kind: "failed",
+      detail: "settings unavailable",
+    });
+    assert.deepEqual(updates, []);
   });
 });

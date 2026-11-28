@@ -167,13 +167,28 @@ describe("stubSyncPlan.ts — 10b's stub-sync decisions", () => {
       const report = describeStubSyncOutcome({
         kind: "synced",
         changed: true,
-        overrideFailure: "Unable to write to Workspace Settings",
+        overrideProblem: {
+          kind: "failed",
+          detail: "Unable to write to Workspace Settings",
+        },
       });
       assert.equal(report.reloadAdvisable, true);
       assert.ok(
         report.logWarning?.includes("Unable to write to Workspace Settings"),
       );
       assert.ok(report.logWarning?.includes("reportMissingModuleSource"));
+      assert.equal(report.conflictValue, undefined);
+    });
+
+    it("logs which scope holds a 14b override value that is not an object", () => {
+      const report = describeStubSyncOutcome({
+        kind: "synced",
+        changed: false,
+        overrideProblem: { kind: "unreadable", scope: "user" },
+      });
+      assert.equal(report.reloadAdvisable, false);
+      assert.ok(report.logWarning?.includes("the user value"));
+      assert.ok(report.logWarning?.includes("not an object"));
       assert.equal(report.conflictValue, undefined);
     });
 

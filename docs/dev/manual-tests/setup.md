@@ -26,7 +26,8 @@ Run it before a release ([release checklist](../../release-checklist.md) D6), an
 | [`phase-10.md`](phase-10.md) | Environment view: local/remote package diff, `Search environment` — phase 10a |
 | [`phase-11.md`](phase-11.md) | Interactive window, CAS/SWAT SQL passthrough, connection-problem trees, CAS table properties/CSV export, session startup/autoexec — phases 11a–11e |
 | [`phase-12.md`](phase-12.md) | CSV formula-injection guard — phase 12e |
-| `phase-13.md` | Stub — no manual tests yet, this phase has not started |
+| [`phase-13.md`](phase-13.md) | SAS Content upload/download and copy/paste, notebook results and DataFrame grids, the SAS Server view, the Commands view, snippets, the MCP server, polish, a sign-in after an endpoint edit — phases 13a–13p and #250 |
+| [`phase-14.md`](phase-14.md) | The "stub only" warning quieted — phase 14b |
 | [`misc.md`](misc.md) | Trust/enablement and regression spot-checks — phase-agnostic, run every pass |
 
 ## How to use this

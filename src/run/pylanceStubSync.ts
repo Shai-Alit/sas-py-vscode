@@ -67,7 +67,11 @@ import {
   planStubTreeSync,
   type StubbablePackage,
 } from "./stubGenerator";
-import { decideSeverityOverride } from "./severityOverrideSetting";
+import {
+  applySeverityOverride,
+  type SeverityOverridePort,
+  type SeverityOverrideProblem,
+} from "./severityOverrideSetting";
 import { decideStubPathAction } from "./stubPathSetting";
 
 /** Relative to the (first) workspace folder's own root — the value handed to
@@ -104,14 +108,15 @@ export type PylanceStubSyncResult =
    * see `stubGenerator.ts`'s own doc comment on `StubTreeSyncPlan.changed`
    * for why the distinction matters.
    *
-   * `overrideFailure` is set only when the stubs synced but quieting the
-   * "stub only" warning (14b, `./severityOverrideSetting.ts`) failed: the
-   * caught error's message, for the caller's log. The stubs themselves are
-   * fine in that case, so it is not a `"write-failed"`. */
+   * `overrideProblem` is set only when the stubs synced but the "stub only"
+   * warning (14b, `./severityOverrideSetting.ts`) was not quieted: the write
+   * threw, or a scope's value was not an object. It is for the caller's
+   * log. The stubs themselves are fine in that case, so it is not a
+   * `"write-failed"`. */
   | {
       readonly kind: "synced";
       readonly changed: boolean;
-      readonly overrideFailure?: string | undefined;
+      readonly overrideProblem?: SeverityOverrideProblem | undefined;
     }
   /** Nothing needed stubbing this time — the desired tree came out empty and
    * there was nothing stale to prune either. Note "the *desired* tree",
@@ -485,9 +490,9 @@ async function syncPylanceStubsNow(
   // 14b: only once there is a tree for the warning to come from. Reached
   // only when `stubPath` is ours or about to be (a conflict returned above).
   if (written.wrote > 0) {
-    const override = await quietStubOnlyWarning(config);
-    if (override.kind === "failed") {
-      return { kind: "synced", changed, overrideFailure: override.detail };
+    const override = await applySeverityOverride(severityOverridePort(config));
+    if (override.kind === "failed" || override.kind === "unreadable") {
+      return { kind: "synced", changed, overrideProblem: override };
     }
     // A first write is a `python.analysis.*` change, which Pylance picks up
     // on a language-server restart (Finding 10.1's research) — the same
@@ -498,32 +503,27 @@ async function syncPylanceStubsNow(
   return { kind: "synced", changed };
 }
 
-type QuietOutcome =
-  | { readonly kind: "written" }
-  | { readonly kind: "left-alone" }
-  | { readonly kind: "failed"; readonly detail: string };
-
-/** Writes `reportMissingModuleSource: "none"` into the workspace's
- * `diagnosticSeverityOverrides` when {@link decideSeverityOverride} says it
- * is safe to. Never throws. */
-async function quietStubOnlyWarning(
+/** The real {@link SeverityOverridePort}: the logic it serves lives in
+ * `./severityOverrideSetting.ts`, where the unit tier covers it. */
+function severityOverridePort(
   config: vscode.WorkspaceConfiguration,
-): Promise<QuietOutcome> {
-  try {
-    const inspected = config.inspect<unknown>(SEVERITY_OVERRIDES_SETTING_KEY);
-    const decision = decideSeverityOverride({
-      globalValue: inspected?.globalValue,
-      workspaceValue: inspected?.workspaceValue,
-      workspaceFolderValue: inspected?.workspaceFolderValue,
-    });
-    if (decision.kind !== "write") return { kind: "left-alone" };
-    await config.update(
-      SEVERITY_OVERRIDES_SETTING_KEY,
-      decision.workspaceValue,
-      vscode.ConfigurationTarget.Workspace,
-    );
-    return { kind: "written" };
-  } catch (error) {
-    return { kind: "failed", detail: describeError(error) };
-  }
+): SeverityOverridePort {
+  return {
+    inspect: () => {
+      const inspected = config.inspect<unknown>(SEVERITY_OVERRIDES_SETTING_KEY);
+      return inspected === undefined
+        ? undefined
+        : {
+            globalValue: inspected.globalValue,
+            workspaceValue: inspected.workspaceValue,
+            workspaceFolderValue: inspected.workspaceFolderValue,
+          };
+    },
+    update: (workspaceValue) =>
+      config.update(
+        SEVERITY_OVERRIDES_SETTING_KEY,
+        workspaceValue,
+        vscode.ConfigurationTarget.Workspace,
+      ),
+  };
 }

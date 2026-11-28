@@ -98,6 +98,25 @@ squiggle becomes, at worst, a milder "stub only" warning
 add real completions or catch real type errors the way an actual
 `numpy`-stubs install would.
 
+**The leftover "stub only" warning is switched off for you.** Alongside
+`stubPath`, the same sync adds `"reportMissingModuleSource": "none"` to
+`python.analysis.diagnosticSeverityOverrides` in your workspace settings,
+so an import of a Viya-only package shows no squiggle at all. It is added
+only if you have not already given that rule a severity yourself, at user,
+workspace or folder level — and it keeps any other rules you have set
+there. The trade-off: the same warning is also hidden for a package that
+is only half-installed in your local environment (its stubs present but
+not its source). **To keep the warning**, set the rule yourself, for
+example:
+
+```json
+"python.analysis.diagnosticSeverityOverrides": {
+  "reportMissingModuleSource": "warning"
+}
+```
+
+and Python on Viya leaves it alone.
+
 **Nothing that already resolves to real types gets a generic stub.** Pylance
 gives a stub folder precedence over every other place it would look, so three
 kinds of name are deliberately left alone:
@@ -147,8 +166,10 @@ refresh and has nothing worth committing.
 **To turn stub generation off**, set `pythonOnViya.pylanceStubs.enabled` to
 `false`. It takes effect at the next probe, with no reload. Turning it off
 does not remove stubs already written: delete the `.pythonOnViya` folder and
-remove `python.analysis.stubPath` from your workspace settings yourself, then
-restart the language server.
+remove `python.analysis.stubPath` from your workspace settings yourself, along
+with `reportMissingModuleSource` under
+`python.analysis.diagnosticSeverityOverrides`, then restart the language
+server.
 
 ## Probing does not touch your session
 

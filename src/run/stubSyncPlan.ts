@@ -102,7 +102,11 @@ export function selectPackagesToStub(
  * drifting apart is a compile error there, not a silent mismatch.
  */
 export type StubSyncOutcome =
-  | { readonly kind: "synced"; readonly changed: boolean }
+  | {
+      readonly kind: "synced";
+      readonly changed: boolean;
+      readonly overrideFailure?: string | undefined;
+    }
   | { readonly kind: "nothing-to-stub" }
   | { readonly kind: "no-workspace" }
   | { readonly kind: "unsupported-workspace"; readonly scheme: string }
@@ -119,7 +123,8 @@ export interface StubSyncReport {
    * must not repeat the notice on every "Refresh Environment Info". */
   readonly reloadAdvisable: boolean;
   /** A plain-text line for the `Python on Viya` log, or `undefined` for an
-   * outcome that needs no log line at all (`"synced"`, `"nothing-to-stub"`).
+   * outcome that needs no log line at all (`"nothing-to-stub"`, and
+   * `"synced"` unless 14b's severity override failed to write).
    * Not run through `vscode.l10n.t` — this codebase's own log lines never
    * are (e.g. `commands.ts`'s existing `log.warn(probed.reason)`), only
    * user-facing `inform`/`report` text is. */
@@ -140,7 +145,10 @@ export function describeStubSyncOutcome(
     case "synced":
       return {
         reloadAdvisable: outcome.changed,
-        logWarning: undefined,
+        logWarning:
+          outcome.overrideFailure === undefined
+            ? undefined
+            : `Pylance stub sync (14b): the stubs synced, but setting python.analysis.diagnosticSeverityOverrides.reportMissingModuleSource failed: ${outcome.overrideFailure}`,
         conflictValue: undefined,
       };
     case "nothing-to-stub":

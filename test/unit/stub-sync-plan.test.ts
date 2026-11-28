@@ -163,6 +163,20 @@ describe("stubSyncPlan.ts — 10b's stub-sync decisions", () => {
       assert.equal(unchanged.reloadAdvisable, false);
     });
 
+    it("logs a 14b override failure on a synced outcome, keeping the reload advice", () => {
+      const report = describeStubSyncOutcome({
+        kind: "synced",
+        changed: true,
+        overrideFailure: "Unable to write to Workspace Settings",
+      });
+      assert.equal(report.reloadAdvisable, true);
+      assert.ok(
+        report.logWarning?.includes("Unable to write to Workspace Settings"),
+      );
+      assert.ok(report.logWarning?.includes("reportMissingModuleSource"));
+      assert.equal(report.conflictValue, undefined);
+    });
+
     it("advises nothing for nothing-to-stub", () => {
       const report = describeStubSyncOutcome({ kind: "nothing-to-stub" });
       assert.equal(report.reloadAdvisable, false);

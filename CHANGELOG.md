@@ -10,6 +10,16 @@ called out under **Changed** with a migration note.
 
 ## [Unreleased]
 
+### Changed
+
+- **No more yellow squiggle on a Viya-only import.** When Python on Viya
+  writes its generated Pylance stubs, it now also sets
+  `python.analysis.diagnosticSeverityOverrides.reportMissingModuleSource`
+  to `"none"` in your workspace settings, so the leftover "stub file found,
+  source not found" warning goes away too. It is only added if you haven't
+  set that rule yourself; set it to `"warning"` to keep the warning. See
+  [Python environment](docs/python-environment.md).
+
 ## [0.1.7] - 2026-10-16
 
 ### Changed

@@ -238,3 +238,11 @@ See `docs/phases/phase-14.md`'s 14c entry and [The Variables view](../../variabl
   **Expect:** the run fails with `ZeroDivisionError` as usual, and the view
   still shows 14.6's names (they were all assigned before the error). Undo
   the edit afterwards.
+
+- [ ] **14.12** **Reset Python State empties Run File's list.** After 14.6,
+      run **Python on Viya: Reset Python State** with `variables_demo.py`
+      open.
+
+  **Expect:** when the reset finishes, the view's list is empty and it
+  says *Run a Python file or notebook cell on SAS Viya to see the
+  variables it leaves.* Switch to the notebook: its list is still there.

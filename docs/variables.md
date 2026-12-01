@@ -49,7 +49,9 @@ something. A DataFrame shows its shape and size, never its contents.
 - Names that start and end with two underscores, such as `__name__`.
 - Past about 300 variables, the rest. The list has a size limit, and the
   view says how many it left out. Names are listed alphabetically, so the
-  ones left out are the last.
+  ones left out are the last. A single variable too large to fit (a very
+  long name, say) is left out on its own, and the names after it are still
+  listed.
 
 ## While a run is going
 
@@ -58,11 +60,16 @@ is running. When the run ends, the list is replaced.
 
 If a run ends without the list being read (it was cancelled, it failed
 before it finished, or reading the list failed), the view keeps the earlier
-list and says it is from an earlier run. Reading the list never changes
+list and says it is from an earlier run, or says the list could not be read
+if there was no earlier one.
+
+**Python on Viya: Reset Python State** empties the interpreter, so the view
+empties Run File's list too. Signing out, or choosing another profile,
+empties every list, since the next run will be on another session. Reading the list never changes
 whether your run succeeded. A failure to read it is written to the **Python
 on Viya** log (**Python on Viya: Show Log**).
 
 ## What it costs
 
 Listing the variables takes a few milliseconds inside Python at the end of
-each run, and one extra request to SAS Viya once the run ends.
+each run, and two small requests to SAS Viya once the run ends.

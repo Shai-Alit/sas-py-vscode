@@ -29,13 +29,20 @@ export interface VariablesSink {
   /** A run on `surface` has ended. `snapshot` is absent when it delivered
    * none: it failed before finishing, was cancelled, or the capture failed. */
   runEnded(surface: string, snapshot: VariablesSnapshot | undefined): void;
+  /** `surface`'s interpreter no longer holds what its last run left (Reset
+   * Python State), so nothing is shown for it until its next run. */
+  forget(surface: string): void;
+  /** Every surface is forgotten: the session they came from is not the one
+   * the next run will use (a sign-out, or another profile chosen). */
+  forgetAll(): void;
 }
 
 /** One surface's state. */
 export interface SurfaceState {
   readonly snapshot?: VariablesSnapshot;
   readonly running: boolean;
-  /** The last run ended without a snapshot, so the one shown is older. */
+  /** The last run ended without a snapshot. The one shown, if any, is
+   * older. */
   readonly stale: boolean;
 }
 
@@ -55,7 +62,7 @@ export function ended(
   return {
     ...(state?.snapshot === undefined ? {} : { snapshot: state.snapshot }),
     running: false,
-    stale: state?.snapshot !== undefined,
+    stale: true,
   };
 }
 
@@ -66,6 +73,7 @@ export type ViewNote =
   | { readonly kind: "no-names" }
   | { readonly kind: "running"; readonly hasSnapshot: boolean }
   | { readonly kind: "stale" }
+  | { readonly kind: "unread" }
   | { readonly kind: "omitted"; readonly count: number };
 
 /** The note for a surface's state, by priority: a run in flight, then a
@@ -75,7 +83,9 @@ export function noteFor(state: SurfaceState | undefined): ViewNote {
     return { kind: "running", hasSnapshot: state.snapshot !== undefined };
   }
   const snapshot = state?.snapshot;
-  if (snapshot === undefined) return { kind: "empty" };
+  if (snapshot === undefined) {
+    return state?.stale === true ? { kind: "unread" } : { kind: "empty" };
+  }
   if (state?.stale === true) return { kind: "stale" };
   if (snapshot.omitted > 0) return { kind: "omitted", count: snapshot.omitted };
   if (snapshot.variables.length === 0) return { kind: "no-names" };

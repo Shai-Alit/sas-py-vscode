@@ -127,8 +127,19 @@ export function activate(context: vscode.ExtensionContext): void {
   registerCommandsView(context);
 
   // 14c: the Variables view. Run File and the notebook controller report
-  // each run's variables to it.
+  // each run's variables to it. Choosing another profile means the next run
+  // is on another session, so every list shown is dropped.
   const variables = registerVariablesView(context);
+  let viewedProfile = profiles.activeName();
+  context.subscriptions.push(
+    profiles.onDidChange(() => {
+      const active = profiles.activeName();
+      if (active !== viewedProfile) {
+        viewedProfile = active;
+        variables.forgetAll();
+      }
+    }),
+  );
 
   // The run target (ADR-0011): local vs. Viya, kept separately from — but
   // reading — the active profile. Its own workspaceState key, never a

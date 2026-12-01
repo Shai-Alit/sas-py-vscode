@@ -221,8 +221,9 @@ were written before judging the squiggle.
 Probes P7 and P8 (Sean's approval; each in its own throwaway session,
 deleted afterwards, read back `404`) settled the plan's open question,
 how the snapshot travels back (Findings 14.11–14.12). Sean chose the
-macro variable, capped in Python at 32,000 bytes: one `GET` per run,
-against a `getFile` plus a conditional `deleteFile` for a file. The cap
+macro variable, capped in Python at 32,000 bytes: two small reads per run
+(the step's saved `SYSCC`, then the snapshot), against a `getFile` plus a
+conditional `deleteFile` for a file. The cap
 matters more than the probe expected. Past 65,534 bytes `SAS.symput`
 raises nothing in Python but sets `SYSCC` to 1012, which would fail the
 user's run.
@@ -251,9 +252,24 @@ Expanding a row (a dict's keys, a DataFrame's head) is not in this slice.
 It is a job of its own in the same session, so whether it is refused or
 queued during a run belongs to 14e's concurrency decision (Finding 14.3).
 
-`npm run verify` green (2,390 unit; coverage 96.78/96.46/96.63/96.78);
-integration tier green (673 passing); `npm run check:docs` green. Manual
-items 14.6–14.11 (`docs/dev/manual-tests/phase-14.md`) added.
+The adversarial pass before the push (a subagent, at Sean's request) raised
+ten findings; each was checked against the code and all were taken. The one
+that mattered: the helper's boundary ended the flush's lines, and the
+flush's result was read only while still inside them, so in every notebook
+cell a failing figure save went unreported and a successful one logged a
+false warning. `procPython.ts` now keeps a separate `flushSeen` flag. The
+helper now compares types by identity only and reads their names through
+`type`'s own descriptors, so a metaclass's `__eq__` or `__getattribute__`
+is never called. It lists each name inside a `try`, so `len(range(2**64))`
+no longer stops the whole snapshot. It skips an oversized entry rather than
+stopping at it. Reset Python State, sign-out and a profile switch now empty
+the view. A run cancelled during the read no longer logs a warning. A new
+integration suite, `variables-helper.test.ts`, runs the helper under a real
+Python against the review's cases, since the unit tier does no I/O.
+
+`npm run verify` green (2,393 unit; coverage 96.79/96.44/96.63/96.79);
+integration tier green (680 passing); `npm run check:docs` green. Manual
+items 14.6–14.12 (`docs/dev/manual-tests/phase-14.md`) added.
 
 ---
 

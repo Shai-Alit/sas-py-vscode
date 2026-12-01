@@ -1466,6 +1466,9 @@ export class ProcPythonBackend implements ExecutionBackend {
       // the flush's lines too.
       let inVariables = false;
       const variablesLines: string[] = [];
+      // The helper's boundary ends the flush's lines, so whether the flush
+      // ran is kept apart from whether its lines are still being read.
+      let flushSeen = false;
       const startupLines: LogLine[] = [];
       const showStartupLines = (): void => {
         inStartup = false;
@@ -1500,6 +1503,7 @@ export class ProcPythonBackend implements ExecutionBackend {
         ) {
           if (inStartup) showStartupLines();
           inFlush = true;
+          flushSeen = true;
           continue;
         }
         if (isNoiseLine(event.line.type)) continue;
@@ -1570,7 +1574,7 @@ export class ProcPythonBackend implements ExecutionBackend {
       // Same reasoning as the snippet's: without the flush's echo,
       // `PYVIYA_FLUSHCC` may still hold an earlier cell's value.
       if (display) {
-        if (inFlush) {
+        if (flushSeen) {
           const flush = await this.readStepResult(
             run.controller.signal,
             FLUSH_SYSCC_NAME,
@@ -1848,6 +1852,9 @@ export class ProcPythonBackend implements ExecutionBackend {
     boundarySeen: boolean,
     lines: readonly string[],
   ): Promise<VariablesSnapshot | undefined> {
+    // A cancel that landed after the job ended settles the run as cancelled
+    // just below; a warning about a read it interrupted would only mislead.
+    if (this.isCurrentRunAborted()) return undefined;
     if (!boundarySeen) {
       this.onBackgroundFailure?.(
         `could not capture this run's variables: the job's log never showed where ${VARIABLES_STEP_LABEL} began`,
@@ -1868,9 +1875,11 @@ export class ProcPythonBackend implements ExecutionBackend {
       { signal },
     );
     if (!read.ok) {
-      this.onBackgroundFailure?.(
-        `could not read ${VARIABLES_STEP_LABEL}: ${read.reason}`,
-      );
+      if (!this.isCurrentRunAborted()) {
+        this.onBackgroundFailure?.(
+          `could not read ${VARIABLES_STEP_LABEL}: ${read.reason}`,
+        );
+      }
       return undefined;
     }
     const snapshot =

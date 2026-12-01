@@ -92,15 +92,21 @@ describe("backend/variablesSnapshot", () => {
     it("never asks a value for its class, its repr or its length unless the type is a built-in (Finding 14.7)", () => {
       assert.ok(!source.includes("__class__"));
       assert.ok(!source.includes("isinstance("));
-      // `repr` and `len` appear only behind exact built-in type checks.
-      for (const line of VARIABLES_SOURCE) {
-        if (
-          line.includes("len(value)") &&
-          !line.includes("len(value) > room")
-        ) {
-          assert.match(line, /entry\["length"\] = len\(value\)/);
-        }
-      }
+      // Types are compared by identity only: `in` would fall back to `==`,
+      // which a metaclass can define.
+      assert.ok(!source.includes("kind in "));
+      assert.ok(!source.includes("kind.__"));
+      // `len()` appears only behind an exact built-in type check. What the
+      // helper actually does is checked under a real Python in the
+      // integration tier (variables-helper.test.ts).
+      const lengthLines = VARIABLES_SOURCE.filter(
+        (line) =>
+          line.includes("len(value)") && !line.includes("len(value) > room"),
+      );
+      assert.deepEqual(
+        lengthLines.map((line) => line.trim()),
+        ['extra["length"] = len(value)'],
+      );
     });
   });
 

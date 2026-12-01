@@ -111,6 +111,37 @@ describe("variables/variablesView (14c)", () => {
     provider.dispose();
   });
 
+  it("uses the singular for one name left out", () => {
+    const { provider, view } = attached();
+    provider.runEnded(RUN_FILE_SURFACE, { ...SNAPSHOT, omitted: 1 });
+    assert.equal(
+      view.message,
+      "1 more variable is not shown: the list is limited in size.",
+    );
+    provider.dispose();
+  });
+
+  it("says the list could not be read when a first run delivers none", () => {
+    const { provider, view } = attached();
+    provider.runStarted(RUN_FILE_SURFACE);
+    provider.runEnded(RUN_FILE_SURFACE, undefined);
+    assert.equal(view.message, "The last run's variables could not be read.");
+    assert.deepEqual(provider.getChildren(), []);
+    provider.dispose();
+  });
+
+  it("forgets every surface at once", () => {
+    const { provider, view } = attached();
+    provider.runEnded(RUN_FILE_SURFACE, SNAPSHOT);
+    provider.runEnded(NOTEBOOK, SNAPSHOT);
+    provider.forgetAll();
+    assert.deepEqual(provider.getChildren(), []);
+    assert.match(view.message, /Run a Python file or notebook cell/);
+    provider.show(NOTEBOOK);
+    assert.deepEqual(provider.getChildren(), []);
+    provider.dispose();
+  });
+
   it("says so when a run left no names", () => {
     const { provider, view } = attached();
     provider.runEnded(RUN_FILE_SURFACE, { variables: [], omitted: 0 });

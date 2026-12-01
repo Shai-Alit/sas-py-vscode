@@ -10,23 +10,31 @@
  * A fixed helper, {@link VARIABLES_SOURCE}, runs as its own step at the end of
  * every Run File and notebook job, after the program and after the figure
  * flush. It lists the interpreter's globals and leaves them as JSON in the
- * macro variable {@link VARIABLES_MACRO_NAME}, which the backend reads with one
- * `GET` once the job ends (Finding 14.11). It costs about 2 ms (Finding 14.7).
+ * macro variable {@link VARIABLES_MACRO_NAME}. Once the job ends the backend
+ * makes two small reads: the step's saved `SYSCC`, then the snapshot
+ * (Finding 14.11). The helper costs about 2 ms (Finding 14.7).
  *
  * - **It never calls user code.** A type is read with `type()`, never
- *   `__class__`. A value is shown only for built-in types, matched exactly
- *   (so a subclass with its own `__repr__` is not shown), and a container's
- *   items only while they are built-ins too. Lengths come only from
- *   built-in containers. NumPy arrays and pandas objects report shape and
- *   bytes, from their own libraries, never values.
+ *   `__class__`, and compared by identity only, never `==` or a hash, which a
+ *   metaclass could define. Its name, qualified name, module and MRO are read
+ *   through `type`'s own descriptors, so a metaclass's `__getattribute__` is
+ *   not consulted either. A value is shown only for built-in types matched
+ *   exactly (so a subclass with its own `__repr__` is not shown), and a
+ *   container's items only while they are built-ins too. Lengths come only
+ *   from built-in containers. NumPy arrays and pandas objects report shape
+ *   and bytes, from their own libraries, never values.
+ * - **One awkward name cannot stop it.** Each name's size and value are
+ *   worked out inside a `try`; one that raises (`len(range(2**64))` does) is
+ *   listed with its type alone.
  * - **It hides the interpreter's own names** — `SAS`, `sas2py`, `sys` and
  *   dunders (Finding 14.8) — and every module. It removes its own name when
  *   it finishes, as the cell runner does (Finding 13.16).
  * - **It stays under the macro variable's limit.** Past 65,534 bytes,
  *   `SAS.symput` raises nothing but sets `SYSCC` to 1012 (Finding 14.11),
  *   which would fail the user's run. The JSON is ASCII (`json.dumps` escapes
- *   the rest), so characters are bytes, and the helper stops adding names at
- *   {@link MAX_SNAPSHOT_BYTES}, recording how many it left out.
+ *   the rest), so characters are bytes. A name whose entry would take the
+ *   total past {@link MAX_SNAPSHOT_BYTES} is skipped and counted, and later,
+ *   smaller ones are still added.
  * - **Its step cannot fail the run.** {@link VARIABLES_STEP} saves `SYSCC`
  *   before it and puts it back after it, as the figure flush does (Finding
  *   13.17), and clears the macro variable first, so a helper that fails
@@ -51,7 +59,10 @@ export const VARIABLES_MACRO_NAME = "PYVIYA_VARS";
  */
 export const MAX_SNAPSHOT_BYTES = 32_000;
 
-/** The longest shown value, in characters, before the JSON escapes it. */
+/** The room a shown value is cut to, in characters. A soft limit: `repr()`
+ * escapes, and a dict's key and value are each given the room left, so a
+ * value can run a few times longer. Only {@link MAX_SNAPSHOT_BYTES} bounds
+ * the whole. */
 const MAX_VALUE_CHARACTERS = 100;
 
 /** The helper's own function, removed from `globals()` when it ends. */
@@ -76,6 +87,17 @@ export const VARIABLES_SOURCE: readonly string[] = [
   `def ${HELPER_FUNCTION_NAME}():`,
   "    import json, types",
   `    hidden = {"SAS", "sas2py", "sys", "${HELPER_FUNCTION_NAME}"}`,
+  '    name_of = type.__dict__["__name__"].__get__',
+  '    qualname_of = type.__dict__["__qualname__"].__get__',
+  '    module_of = type.__dict__["__module__"].__get__',
+  '    mro_of = type.__dict__["__mro__"].__get__',
+  "    def text(item):",
+  '        return item if type(item) is str else "?"',
+  "    def one_of(kind, kinds):",
+  "        for each in kinds:",
+  "            if kind is each:",
+  "                return True",
+  "        return False",
   "    plain = (float, complex, bool, type(None), range)",
   "    texts = (str, bytes, bytearray)",
   "    containers = (list, tuple, dict, set, frozenset)",
@@ -84,12 +106,17 @@ export const VARIABLES_SOURCE: readonly string[] = [
   "        kind = type(value)",
   "        if kind is int:",
   '            return repr(value) if value.bit_length() <= 128 else "<int>"',
-  "        if kind in plain:",
+  "        if one_of(kind, plain):",
   "            return repr(value)",
-  "        if kind in texts:",
+  "        if one_of(kind, texts):",
   '            return repr(value[:room]) + ("…" if len(value) > room else "")',
-  "        if kind in containers and depth < 2:",
-  '            brackets = {list: "[]", tuple: "()", dict: "{}"}.get(kind, "{}")',
+  "        if one_of(kind, containers) and depth < 2:",
+  "            if kind is list:",
+  '                opening, closing = "[", "]"',
+  "            elif kind is tuple:",
+  '                opening, closing = "(", ")"',
+  "            else:",
+  '                opening, closing = "{", "}"',
   "            parts = []",
   "            used = 2",
   "            for item in (value.items() if kind is dict else value):",
@@ -97,18 +124,18 @@ export const VARIABLES_SOURCE: readonly string[] = [
   '                    parts.append("…")',
   "                    break",
   "                if kind is dict:",
-  '                    text = short(item[0], room - used, depth + 1) + ": " + short(item[1], room - used, depth + 1)',
+  '                    part = short(item[0], room - used, depth + 1) + ": " + short(item[1], room - used, depth + 1)',
   "                else:",
-  "                    text = short(item, room - used, depth + 1)",
-  "                parts.append(text)",
-  "                used += len(text) + 2",
-  "            if kind in (set, frozenset) and not parts:",
-  '                return kind.__name__ + "()"',
+  "                    part = short(item, room - used, depth + 1)",
+  "                parts.append(part)",
+  "                used += len(part) + 2",
+  "            if (kind is set or kind is frozenset) and not parts:",
+  '                return text(name_of(kind)) + "()"',
   '            body = ", ".join(parts)',
   '            if kind is tuple and len(parts) == 1 and parts[0] != "…":',
   '                body += ","',
-  "            return brackets[0] + body + brackets[1]",
-  '        return "<" + kind.__name__ + ">"',
+  "            return opening + body + closing",
+  '        return "<" + text(name_of(kind)) + ">"',
   "    entries = []",
   "    for name, value in list(globals().items()):",
   "        if type(name) is not str or name in hidden:",
@@ -116,31 +143,38 @@ export const VARIABLES_SOURCE: readonly string[] = [
   '        if name.startswith("__") and name.endswith("__"):',
   "            continue",
   "        kind = type(value)",
-  "        if issubclass(kind, types.ModuleType):",
+  "        if one_of(types.ModuleType, mro_of(kind)):",
   "            continue",
-  '        entry = {"name": name, "type": kind.__qualname__, "module": kind.__module__}',
-  "        if kind in sized:",
-  '            entry["length"] = len(value)',
-  '        if kind.__module__ == "numpy" and kind.__name__ == "ndarray":',
-  '            entry["shape"] = [int(n) for n in value.shape]',
-  '            entry["bytes"] = int(value.nbytes)',
-  '            entry["dtype"] = str(value.dtype)',
-  '        elif kind.__module__.startswith("pandas.") and kind.__name__ in ("DataFrame", "Series"):',
-  '            entry["shape"] = [int(n) for n in value.shape]',
-  "            usage = value.memory_usage(index=True, deep=False)",
-  '            entry["bytes"] = int(usage.sum() if kind.__name__ == "DataFrame" else usage)',
-  "        if kind is int or kind in plain or kind in sized:",
-  `            entry["value"] = short(value, ${String(MAX_VALUE_CHARACTERS)}, 0)`,
+  "        module = text(module_of(kind))",
+  '        entry = {"name": name, "type": text(qualname_of(kind)), "module": module}',
+  "        try:",
+  "            extra = {}",
+  "            if one_of(kind, sized):",
+  '                extra["length"] = len(value)',
+  "            kind_name = text(name_of(kind))",
+  '            if module == "numpy" and kind_name == "ndarray":',
+  '                extra["shape"] = [int(n) for n in value.shape]',
+  '                extra["bytes"] = int(value.nbytes)',
+  '                extra["dtype"] = str(value.dtype)',
+  '            elif module.startswith("pandas.") and (kind_name == "DataFrame" or kind_name == "Series"):',
+  '                extra["shape"] = [int(n) for n in value.shape]',
+  "                usage = value.memory_usage(index=True, deep=False)",
+  '                extra["bytes"] = int(usage.sum() if kind_name == "DataFrame" else usage)',
+  "            if kind is int or one_of(kind, plain) or one_of(kind, sized):",
+  `                extra["value"] = short(value, ${String(MAX_VALUE_CHARACTERS)}, 0)`,
+  "            entry.update(extra)",
+  "        except Exception:",
+  "            pass",
   "        entries.append(entry)",
   '    entries.sort(key=lambda entry: entry["name"])',
   "    kept = []",
   "    used = 64",
   "    for entry in entries:",
-  "        text = json.dumps(entry)",
-  `        if used + len(text) + 1 > ${String(MAX_SNAPSHOT_BYTES)}:`,
-  "            break",
-  "        kept.append(text)",
-  "        used += len(text) + 1",
+  "        encoded = json.dumps(entry)",
+  `        if used + len(encoded) + 1 > ${String(MAX_SNAPSHOT_BYTES)}:`,
+  "            continue",
+  "        kept.append(encoded)",
+  "        used += len(encoded) + 1",
   `    SAS.symput("${VARIABLES_MACRO_NAME}", '{"format":1,"omitted":%d,"variables":[%s]}' % (len(entries) - len(kept), ",".join(kept)))`,
   "try:",
   `    ${HELPER_FUNCTION_NAME}()`,
@@ -163,6 +197,12 @@ export const VARIABLES_BOUNDARY_STATEMENT = `%let ${USER_SYSCC_NAME}=&syscc;`;
  * back after it, so `SYSCC` after the job still describes the program alone.
  * The macro variable is cleared first, so a helper that fails leaves nothing
  * an earlier run wrote.
+ *
+ * `SYSERRORTEXT` is not saved, as with the figure flush (`cellRunner.ts`). A
+ * run that fails with a SAS error, followed by a helper that also fails,
+ * reports the helper's text as the run's failure message. The run's own
+ * `ERROR` line is still in its output, and the helper now lists each name
+ * inside a `try`, so this needs a failure in the helper's own code; accepted.
  */
 export const VARIABLES_STEP: readonly string[] = [
   VARIABLES_BOUNDARY_STATEMENT,

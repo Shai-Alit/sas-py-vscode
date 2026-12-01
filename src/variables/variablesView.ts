@@ -73,6 +73,11 @@ export class VariablesView
     if (surface === this.surface) this.render();
   }
 
+  forgetAll(): void {
+    this.surfaces.clear();
+    this.render();
+  }
+
   getTreeItem(entry: VariableEntry): vscode.TreeItem {
     const row = rowFor(entry);
     const item = new vscode.TreeItem(row.label);
@@ -126,11 +131,17 @@ function messageFor(note: ViewNote): string | undefined {
       return vscode.l10n.t(
         "The last run's variables could not be read, so these are from an earlier run.",
       );
+    case "unread":
+      return vscode.l10n.t("The last run's variables could not be read.");
     case "omitted":
-      return vscode.l10n.t(
-        "{0} more variables are not shown: the list is limited in size.",
-        note.count,
-      );
+      return note.count === 1
+        ? vscode.l10n.t(
+            "1 more variable is not shown: the list is limited in size.",
+          )
+        : vscode.l10n.t(
+            "{0} more variables are not shown: the list is limited in size.",
+            note.count,
+          );
   }
 }
 

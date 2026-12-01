@@ -322,6 +322,8 @@ interface RouterOptions {
   variablesValue?: string;
   /** Overrides the snapshot variable's read outright. */
   variablesValueReply?: Reply;
+  /** Holds the snapshot variable's first read until this settles. */
+  variablesValueGate?: Promise<Reply>;
   /** Other fixed filerefs the session already holds, the way
    * {@link startupAssigned} holds the snippet's: `assign` answers
    * `400`/5402 and the `files` collection lists each one. */
@@ -615,6 +617,9 @@ function router(opts: RouterOptions): {
               : ok({ count: 1, items: [{ name, value: opts.variablesSyscc }] });
           }
           if (name === "PYVIYA_VARS") {
+            if (opts.variablesValueGate !== undefined) {
+              return await opts.variablesValueGate;
+            }
             if (opts.variablesValueReply !== undefined) {
               return opts.variablesValueReply;
             }
@@ -4880,6 +4885,102 @@ describe("ProcPythonBackend: a run captures its variables for the Variables view
       code.indexOf(VARIABLES_STEP[0] ?? "") >
         code.indexOf(FIGURE_FLUSH_STEP[0] ?? ""),
     );
+  });
+
+  it("still reads the flush's result when the helper's boundary ends the flush's lines (review of 14c)", async () => {
+    const background: string[] = [];
+    const { client, requests } = router({
+      syscc: "0",
+      flushSyscc: "0",
+      variablesSyscc: "0",
+      variablesValue: SNAPSHOT,
+      logLines: [line("cell printed"), FLUSH_BOUNDARY, VARIABLES_BOUNDARY],
+    });
+    const backend = backendWith(client, background);
+    await backend.connect();
+
+    const { settled } = await run(backend, {
+      freshNamespace: false,
+      displayResults: true,
+      captureVariables: true,
+    });
+
+    assert.ok(settled.ok);
+    assert.deepEqual(background, []);
+    assert.equal(
+      requests.filter(
+        (request) =>
+          request.link.rel === "variables" &&
+          variableName(request.link.href) === "PYVIYA_FLUSHCC",
+      ).length,
+      1,
+    );
+  });
+
+  it("reports a failing flush to the cell when the helper runs after it", async () => {
+    const background: string[] = [];
+    const { client } = router({
+      syscc: "0",
+      flushSyscc: "1012",
+      variablesSyscc: "0",
+      variablesValue: SNAPSHOT,
+      logLines: [
+        line("cell printed"),
+        FLUSH_BOUNDARY,
+        line("Traceback (most recent call last):"),
+        line("OSError: disk full"),
+        VARIABLES_BOUNDARY,
+      ],
+    });
+    const backend = backendWith(client, background);
+    await backend.connect();
+
+    const { outputs, settled } = await run(backend, {
+      freshNamespace: false,
+      displayResults: true,
+      captureVariables: true,
+    });
+
+    assert.ok(settled.ok);
+    assert.ok(settled.value.succeeded);
+    assert.equal(settled.value.variables?.variables.length, 2);
+    const shown = texts(outputs);
+    assert.equal(shown[0], "cell printed\n");
+    assert.match(shown[1] ?? "", /open matplotlib figures failed/);
+    assert.match(
+      background.join("\n"),
+      /the cell's figure flush failed \(SYSCC=1012\)/,
+    );
+  });
+
+  it("settles a run cancelled during the snapshot read as cancelled, without a warning about the read", async () => {
+    const background: string[] = [];
+    const gate = deferred<Reply>();
+    const { client, requests } = router({
+      syscc: "0",
+      variablesSyscc: "0",
+      variablesValueGate: gate.promise,
+      logLines: [VARIABLES_BOUNDARY],
+    });
+    const backend = backendWith(client, background);
+    await backend.connect();
+    const accepted = accept(await backend.execute(fakeProgram(), SCRIPT));
+    // Not awaited: the outputs close only once the run ends, behind the gate.
+    const drained = collect(accepted.outputs);
+    for (let tick = 0; tick < 200 && snapshotReads(requests) === 0; tick += 1) {
+      await flush();
+    }
+    assert.equal(snapshotReads(requests), 1);
+
+    const cancelled = await backend.cancel(accepted);
+    assert.ok(cancelled.ok);
+    gate.resolve(rejected("compute-rejected", "500 Internal Server Error"));
+    const settled = await accepted.done;
+    await drained;
+
+    assert.ok(!settled.ok);
+    assert.equal(settled.problem.code, "cancelled");
+    assert.deepEqual(background, []);
   });
 
   it("neither uploads the helper nor reads a snapshot when captureVariables is absent", async () => {

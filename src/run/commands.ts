@@ -339,6 +339,8 @@ export function createRunCommandHandlers(
   });
   const signOutSubscription = deps.onDidSignOut?.(() => {
     diagnostics.clearAll();
+    // 14c: the next run is on another session, so no list shown is current.
+    deps.variables?.forgetAll();
   });
 
   const activeEditor = (): vscode.TextEditor | undefined =>
@@ -691,6 +693,8 @@ export function createRunCommandHandlers(
         outputChannel.writeFailure(result.problem);
       } else {
         outputChannel.writeResetSucceeded();
+        // 14c: the interpreter no longer holds what the last run left.
+        deps.variables?.forget(RUN_FILE_SURFACE);
       }
     } finally {
       currentReset = undefined;

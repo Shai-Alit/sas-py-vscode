@@ -59,10 +59,10 @@ describe("variables/model", () => {
       assert.deepEqual(noteFor(state), { kind: "stale" });
     });
 
-    it("stays empty, not stale, when a first run delivers none", () => {
+    it("says the list could not be read when a first run delivers none", () => {
       const state = ended(started(undefined), undefined);
-      assert.deepEqual(state, { running: false, stale: false });
-      assert.deepEqual(noteFor(state), { kind: "empty" });
+      assert.deepEqual(state, { running: false, stale: true });
+      assert.deepEqual(noteFor(state), { kind: "unread" });
     });
 
     it("notes names that did not fit, and an empty namespace", () => {

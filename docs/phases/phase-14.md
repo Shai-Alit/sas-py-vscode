@@ -175,7 +175,8 @@ scrubbed from what is recorded here.
 
 - ☑ 14a — scoping and probes (Findings 14.1–14.10).
 - ☑ 14b — the severity override
-  ([PR #258](https://github.com/Shai-Alit/sas-py-vscode/pull/258)).
+  ([PR #258](https://github.com/Shai-Alit/sas-py-vscode/pull/258), squash
+  `59788f3`, merged 2026-12-01).
 - ☐ 14c — the Variables view, refreshed by every run.
 - ☐ 14d — the SAS Libraries tree refreshed by every run, following the
   active editor's session (decided); probe P6 done (Finding 14.10).

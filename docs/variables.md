@@ -61,13 +61,13 @@ is running. When the run ends, the list is replaced.
 If a run ends without the list being read (it was cancelled, it failed
 before it finished, or reading the list failed), the view keeps the earlier
 list and says it is from an earlier run, or says the list could not be read
-if there was no earlier one.
+if there was no earlier one. Reading the list never changes whether your
+run succeeded. A failure to read it is written to the **Python on Viya**
+log (**Python on Viya: Show Log**).
 
 **Python on Viya: Reset Python State** empties the interpreter, so the view
 empties Run File's list too. Signing out, or choosing another profile,
-empties every list, since the next run will be on another session. Reading the list never changes
-whether your run succeeded. A failure to read it is written to the **Python
-on Viya** log (**Python on Viya: Show Log**).
+empties every list, since the next run will be on another session.
 
 ## What it costs
 

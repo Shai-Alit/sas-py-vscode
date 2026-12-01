@@ -163,6 +163,15 @@ exercises. `verify` still runs the unit tier on `.nvmrc`'s Node, on ubuntu alone
 The bet is that 22.x patch-level differences do not break this codebase, and the
 evidence for it is that they never have.
 
+> **Amended 2026-12-01.** All six legs still run on pushes to `main`, but pull
+> requests now run five. `test (macos-latest, node 24)` is left out of them by
+> a matrix `exclude` keyed on `github.event_name`. Hosted macOS runners reach
+> this account about one at a time, and that day three PR macOS legs were
+> cancelled before they ever got a runner. The floor leg, macOS on 22.18.0,
+> stays on every PR. The forward leg's macOS check moves to main, where a
+> break is still caught, one merge later. See
+> [docs/dev/ci.md](../dev/ci.md#test).
+
 `docs/dev/ci.md`, `docs/dev/building.md`, the `0d-i-a` and `0d-ii-a` entries in
 `PRODUCTION_PLAN.md` §3 and the Phase 0 and Phase 1 supply-chain and transport
 entries in `RUNBOOK.md` all stated the old floor, and all now

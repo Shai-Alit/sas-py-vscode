@@ -172,6 +172,15 @@ jobs:
       matrix:
         os: [ubuntu-latest, windows-latest, macos-latest]
         node: ["22.18.0", "24"]
+        # macOS on Node 24 runs on pushes to main only. Hosted macOS runners
+        # reach this account about one at a time, so on a pull request each macOS
+        # leg queued 10-20 minutes and three were cancelled before they got a
+        # runner (2026-12-01). The 22.18.0 floor leg stays on every PR, since
+        # it is the one most likely to break; 24's forward check moves to main.
+        # The expression matches no leg outside a pull request.
+        exclude:
+          - os: ${{ github.event_name == 'pull_request' && 'macos-latest' || 'none' }}
+            node: "24"
     steps:
       - uses: actions/checkout@v7
 

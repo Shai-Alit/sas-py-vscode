@@ -38,6 +38,8 @@ import type {
   PythonPackage,
   Traceback,
 } from "../backend/backend";
+import { type VariablesSnapshot } from "../backend/variablesSnapshot";
+import { RUN_FILE_SURFACE, type VariablesSink } from "../variables/model";
 import { localiseBackendProblem } from "../backend/messages";
 import type { BackendProblem } from "../backend/problems";
 import type { ProcPythonBackend } from "../backend/procPython";
@@ -173,6 +175,9 @@ export interface RunCommandDeps {
    * the next one with no reload. Off skips the whole stub sync; it removes
    * nothing a past sync wrote. */
   pylanceStubsEnabled?: (() => boolean) | undefined;
+  /** Where each run's variables go (14c, the Variables view). Absent, runs
+   * neither capture nor report them. */
+  variables?: VariablesSink | undefined;
   /** Defaults to a fresh `RunOutputChannel`. Supplying one hands its
    * lifecycle to the caller — this module then leaves it off
    * `context.subscriptions`, so a test can inspect it after the fact without
@@ -497,11 +502,14 @@ export function createRunCommandHandlers(
       : vscode.l10n.t("the selection in {0}", baseName(editor.document.uri));
 
     syncRunningContext(true);
+    let variablesStarted = false;
+    let variables: VariablesSnapshot | undefined;
     try {
       // A script run shows only what it prints or saves (ADR-0046).
       const executed = await backend.execute(program, {
         freshNamespace: whole,
         displayResults: false,
+        captureVariables: deps.variables !== undefined,
       });
       if (!executed.ok) {
         // Added 2026-08-28 (Phase 3's 3f slice): this call used to report the
@@ -529,6 +537,8 @@ export function createRunCommandHandlers(
       diagnostics.clearFor(program.origin.uri);
       const handle = executed.value;
       currentRun = { backend, handle };
+      deps.variables?.runStarted(RUN_FILE_SURFACE);
+      variablesStarted = true;
 
       // `ProgressLocation.Notification`, not `Window`: VS Code's own contract
       // is that only a notification's progress supports a cancel button — a
@@ -552,6 +562,7 @@ export function createRunCommandHandlers(
       );
 
       const settled = await handle.done;
+      if (settled.ok) variables = settled.value.variables;
       if (!settled.ok) {
         // Same fix as `executed`'s failure above, and the same reason.
         log.warn(settled.reason);
@@ -584,6 +595,11 @@ export function createRunCommandHandlers(
         }
       }
     } finally {
+      // 14c: once started, the view always hears the end, even from a run
+      // that threw, so it never stays marked as running.
+      if (variablesStarted) {
+        deps.variables?.runEnded(RUN_FILE_SURFACE, variables);
+      }
       currentRun = undefined;
       syncRunningContext(false);
     }

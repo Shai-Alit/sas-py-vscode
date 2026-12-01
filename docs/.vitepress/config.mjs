@@ -83,6 +83,7 @@ export default defineConfig({
             link: "/cas-python-connection",
           },
           { text: "Notebooks", link: "/notebooks" },
+          { text: "The Variables view", link: "/variables" },
           { text: "Snippets", link: "/snippets" },
           { text: "Diagnostics", link: "/diagnostics" },
           { text: "The Python environment", link: "/python-environment" },

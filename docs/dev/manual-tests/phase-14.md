@@ -154,3 +154,87 @@ Settings UI.
   `.pythonOnViya/` is created in the fixture folder.
 
   3. Tick the box again.
+
+## 14c — the Variables view
+
+See `docs/phases/phase-14.md`'s 14c entry and [The Variables view](../../variables.md).
+
+### One-time setup
+
+1. Build a `.vsix` from this branch and install it
+   (**Extensions → … → Install from VSIX**), then **Reload Window**.
+2. **File → Open Folder** on `docs/dev/manual-tests/fixtures/phase-14/14c`.
+3. Connect to your Viya profile. The profile's Python must have `numpy` and
+   `pandas` (verde's does).
+4. Open the **Python on Viya** sidebar from the activity bar. The
+   **Variables** view sits under **Commands**. Before any run it says *Run a
+   Python file or notebook cell on SAS Viya to see the variables it
+   leaves.*, and its title reads **Run File**.
+5. Keep **View → Output → Python on Viya** open; paste it into any failure
+   report.
+
+### Items
+
+- [ ] **14.6** **Run File fills the view.** Open `variables_demo.py` and run
+      **Python on Viya: Run File**.
+
+  **Expect**, as soon as the run ends and with no click:
+  - Rows, alphabetical: `Slow`, `answer`, `array`, `flag`, `frame`,
+    `greeting`, `helper`, `huge`, `nothing`, `numbers`, `pair`, `ratio`,
+    `series`, `settings`, `slow`, `tags`. No `json`, `time`, `np`, `pd`,
+    `SAS`, `sas2py` or `sys`.
+  - `answer` reads `int  41`; `pair` reads `tuple  len 1  (1,)`;
+    `numbers` reads `list  len 5000000  [0, 1, 2, …` (cut short);
+    `greeting` shows the start of the text with `é`, `&`, `%` and the quotes
+    intact; `huge` reads `int  <int>`.
+  - `array` reads `ndarray[float64]  (2000, 500)  7.6 MiB`; `frame` reads
+    `DataFrame  (1000, 3)` and a size; `series` reads `Series  (1000,)`
+    and a size.
+  - `slow` reads just `Slow`, and the run did **not** take 3 extra seconds
+    (the view never called its `__repr__`).
+  - Hovering `frame` shows `frame: pandas.core.frame.DataFrame` and
+    `shape (1000, 3)`.
+  - The run's output shows only what the program printed: no lines from
+    the helper.
+
+- [ ] **14.7** **Run File replaces the list.** Edit `variables_demo.py`:
+      delete the `answer = 41` line, save, and run **Run File** again.
+
+  **Expect:** while it runs, the view says *Running… showing the variables
+  from the previous run.* and still lists `answer`. When it ends, `answer`
+  is gone (Run File starts a fresh interpreter). Undo the edit afterwards.
+
+- [ ] **14.8** **A notebook has its own list, and it accumulates.** Open
+      `variables_demo.ipynb`, pick the **Python on Viya** kernel, and run
+      the first cell, then the second.
+
+  **Expect:** the view's title changes to `variables_demo.ipynb`. After the
+  first cell it lists `first` and `items`; after the second, `first`,
+  `items` and `second`. Click into `variables_demo.py`: the title goes back
+  to **Run File** and shows 14.6's list. Click back into the notebook: its
+  list is back.
+
+- [ ] **14.9** **A cancelled cell leaves the list marked stale.** In the
+      notebook, run the third cell (it sleeps 20 s) and stop it with the
+      cell's **Interrupt** button after a few seconds.
+
+  **Expect:** during the run the view says it is running and still shows
+  `first`, `items`, `second`. After the interrupt it says *The last run's
+  variables could not be read, so these are from an earlier run.* and
+  still lists them. Wait 20 s, run the second cell again: the note goes
+  away.
+
+- [ ] **14.10** **Past the size limit, the rest are counted, and the run
+      still succeeds.** Open `many_variables.py` and run **Run File**.
+
+  **Expect:** the run reports success (not a failure, and no `SYSCC=1012`
+  in the output); the view lists `value_000`, `value_001`, … up to a few
+  hundred, and says *N more variables are not shown: the list is limited
+  in size.* with N filling the gap to 600.
+
+- [ ] **14.11** **A failing program still updates the list.** Add a last
+      line `1 / 0` to `variables_demo.py` and run **Run File**.
+
+  **Expect:** the run fails with `ZeroDivisionError` as usual, and the view
+  still shows 14.6's names (they were all assigned before the error). Undo
+  the edit afterwards.

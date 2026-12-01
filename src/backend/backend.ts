@@ -112,6 +112,14 @@ export interface ExecuteOptions {
    * as before, through `_repr_html_`.
    */
   readonly dataFrameGrid?: DataFrameGridLimits;
+  /**
+   * Whether the run ends by listing the interpreter's globals for the
+   * Variables view (14c), into {@link ExecutionOutcome.variables}. Run File
+   * and notebook cells pass `true`. Absent means `false`. Best-effort, like
+   * {@link displayResults}: a backend that cannot capture them runs the
+   * program anyway, and the outcome carries no snapshot.
+   */
+  readonly captureVariables?: boolean;
 }
 
 /**
@@ -159,6 +167,12 @@ export interface ExecutionOutcome {
    */
   readonly succeeded: boolean;
   readonly diagnostics: readonly PythonDiagnostic[];
+  /**
+   * The interpreter's globals as the run left them, when
+   * {@link ExecuteOptions.captureVariables} asked for them and the capture
+   * worked. Absent otherwise; a failed capture is logged, never a failed run.
+   */
+  readonly variables?: VariablesSnapshot;
 }
 
 /**
@@ -459,4 +473,32 @@ export interface ExecutionBackend {
    * caller that is, by definition, finished with it. It is logged, not returned.
    */
   close(): Promise<void>;
+}
+
+/** One global name, as the Variables view's helper described it (14c,
+ * `./variablesSnapshot.ts`). */
+export interface VariableEntry {
+  readonly name: string;
+  /** The type's `__qualname__`. */
+  readonly type: string;
+  /** The type's `__module__`: `builtins` for a built-in. */
+  readonly module: string;
+  /** `len()`, for a built-in container, string or `range` only. */
+  readonly length?: number;
+  /** A NumPy array's or pandas object's `shape`. */
+  readonly shape?: readonly number[];
+  /** A NumPy array's `nbytes` or a pandas object's shallow memory usage. */
+  readonly bytes?: number;
+  /** A NumPy array's `dtype`. */
+  readonly dtype?: string;
+  /** A bounded `repr`, for built-in values only. */
+  readonly value?: string;
+}
+
+/** What one run left in the interpreter. */
+export interface VariablesSnapshot {
+  /** Sorted by name. */
+  readonly variables: readonly VariableEntry[];
+  /** How many names did not fit under `MAX_SNAPSHOT_BYTES` (`./variablesSnapshot.ts`). */
+  readonly omitted: number;
 }

@@ -209,6 +209,8 @@ import type {
   RichOutput,
   Traceback,
 } from "../backend/backend";
+import { type VariablesSnapshot } from "../backend/variablesSnapshot";
+import { type VariablesSink } from "../variables/model";
 import {
   DATAFRAME_GRID_MIME,
   dataFrameGridLimits,
@@ -244,6 +246,7 @@ export function registerNotebookController(
   context: vscode.ExtensionContext,
   log: vscode.LogOutputChannel,
   backendCache: BackendCache,
+  variables?: VariablesSink,
 ): vscode.NotebookController {
   const controller = vscode.notebooks.createNotebookController(
     NOTEBOOK_CONTROLLER_ID,
@@ -254,7 +257,13 @@ export function registerNotebookController(
   controller.supportsExecutionOrder = true;
   controller.description = vscode.l10n.t("Run notebook cells on SAS Viya");
 
-  const handlers = createNotebookExecutionHandlers(backendCache, log);
+  const handlers = createNotebookExecutionHandlers(
+    backendCache,
+    log,
+    WAITING_NOTICE_DELAY_MS,
+    undefined,
+    variables,
+  );
   controller.executeHandler = handlers.executeHandler;
   controller.interruptHandler = handlers.interruptHandler;
   // 9c: this module's own `RunDiagnostics`, not Run File's — see this
@@ -349,6 +358,9 @@ export function createNotebookExecutionHandlers(
   diagnostics: RunDiagnostics = new RunDiagnostics({
     name: "pythonOnViyaNotebook",
   }),
+  // 14c: where each cell's variables go. Absent, cells neither capture nor
+  // report them.
+  variables?: VariablesSink,
 ): NotebookExecutionHandlers {
   // See this module's own doc comment ("Why one module-scoped `currentRun`
   // slot is safe") for why a single slot, not one per notebook or per cell,
@@ -416,6 +428,7 @@ export function createNotebookExecutionHandlers(
     const executed = await backend.execute(program, {
       freshNamespace: false,
       displayResults: true,
+      captureVariables: variables !== undefined,
       dataFrameGrid: dataFrameGridLimits(
         settings.get<unknown>("notebook.dataFrameGrid.maxRows"),
         settings.get<unknown>("notebook.dataFrameGrid.maxColumns"),
@@ -436,6 +449,11 @@ export function createNotebookExecutionHandlers(
     diagnostics.clearFor(cell.document.uri);
     const handle = executed.value;
     currentRun = { notebook, backend, handle };
+    // 14c: keyed by the notebook, whose session this cell ran in. Once
+    // started, the view always hears the end, even from a cell that threw.
+    const surface = notebook.uri.toString();
+    variables?.runStarted(surface);
+    let snapshot: VariablesSnapshot | undefined;
     try {
       let sawOutput = false;
       let traceback: Traceback | undefined;
@@ -495,6 +513,7 @@ export function createNotebookExecutionHandlers(
         clearTimeout(waitingNotice);
       }
       const settled = await handle.done;
+      if (settled.ok) snapshot = settled.value.variables;
       if (!settled.ok) {
         // 12l: ADR-0015 settles a cancelled run with a `cancelled` failure.
         // That is the only outcome that can leave a statement running
@@ -525,6 +544,7 @@ export function createNotebookExecutionHandlers(
       }
       return settled.value.succeeded;
     } finally {
+      variables?.runEnded(surface, snapshot);
       currentRun = undefined;
     }
   };

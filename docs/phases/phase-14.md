@@ -177,7 +177,8 @@ scrubbed from what is recorded here.
 - ☑ 14b — the severity override
   ([PR #258](https://github.com/Shai-Alit/sas-py-vscode/pull/258), squash
   `59788f3`, merged 2026-12-01).
-- ☐ 14c — the Variables view, refreshed by every run.
+- ☑ 14c — the Variables view, refreshed by every run (snapshot through a
+  byte-capped macro variable, Findings 14.11–14.12).
 - ☐ 14d — the SAS Libraries tree refreshed by every run, following the
   active editor's session (decided); probe P6 done (Finding 14.10).
 - ☐ 14e — Sean's concurrency decision, then its ADR.
@@ -214,6 +215,45 @@ under test. The procedure now uses ready-made folders under
 `docs/dev/manual-tests/fixtures/phase-14/` and a `reset.mjs` that removes
 only what a refresh creates. It also checks that the stubs and `stubPath`
 were written before judging the squiggle.
+
+### 14c — the Variables view, 2026-12-01
+
+Probes P7 and P8 (Sean's approval; each in its own throwaway session,
+deleted afterwards, read back `404`) settled the plan's open question,
+how the snapshot travels back (Findings 14.11–14.12). Sean chose the
+macro variable, capped in Python at 32,000 bytes: one `GET` per run,
+against a `getFile` plus a conditional `deleteFile` for a file. The cap
+matters more than the probe expected. Past 65,534 bytes `SAS.symput`
+raises nothing in Python but sets `SYSCC` to 1012, which would fail the
+user's run.
+
+`src/backend/variablesSnapshot.ts` holds the helper, its step and the
+parser, with no `vscode` import. The step runs last in every Run File, Run
+Selection and notebook job, after the figure flush. It saves and restores
+`SYSCC` the way the flush does, and clears the macro variable first, so a
+failed helper never leaves an earlier run's list behind.
+`procPython.ts` uploads the helper once per connection, keeps its log
+lines out of the run's output, and reads the snapshot only when the step's
+`source` echo was seen. Every capture failure goes to the log and none
+changes the run's result. `ExecuteOptions.captureVariables` and
+`ExecutionOutcome.variables` carry it across the seam. The snapshot's types
+live in `backend.ts`, because the webview build reads that file and must
+not reach `../compute/job`.
+
+The view (`src/variables/`) shows one surface at a time, chosen by the
+active editor: Run File's session for a Python file, a notebook's own for
+a notebook (ADR-0035). A run in flight, or one that delivered no snapshot,
+leaves the last list on screen with a note. `model.ts` holds the state and
+presentation and is unit-tested. `variablesView.ts` is excluded from unit
+coverage and covered by an integration suite.
+
+Expanding a row (a dict's keys, a DataFrame's head) is not in this slice.
+It is a job of its own in the same session, so whether it is refused or
+queued during a run belongs to 14e's concurrency decision (Finding 14.3).
+
+`npm run verify` green (2,390 unit; coverage 96.78/96.46/96.63/96.78);
+integration tier green (673 passing); `npm run check:docs` green. Manual
+items 14.6–14.11 (`docs/dev/manual-tests/phase-14.md`) added.
 
 ---
 
@@ -389,3 +429,50 @@ immediate `5316` on one being replaced. A refresh at run end (14d) reads a
 consistent state; anything that can read during someone else's write must
 treat `5316` as "being written". **Not settled:** a database libref (no
 writable one was used), and `WORK`, which is per session by definition.
+
+### Finding 14.11 — A macro variable carries a snapshot intact up to its byte limit; past it, `SYSCC` becomes 1012 (2026-12-01)
+
+**Documented:** a macro variable's value holds at most 65,534 characters
+(SAS macro language reference). The Compute API's session `variables`
+relation lists them with `name`/`value` (Phase 2b, `src/compute/variables.ts`).
+
+**Observed** (Sean's approval; one throwaway `SAS Studio compute context`
+session, deleted afterwards): a Python run by `infile=` called
+`SAS.symput` with values of 1,000, 32,767, 65,534, 65,535 and 200,000
+characters built from `"`, `'`, `&`, `%`, `;`, `é` and a newline, read
+back through the session's `variables` relation with
+`?filter=eq(name,'…')`:
+
+- 1,000 and 32,767 characters: `200` in 0.22–0.37 s, every value
+  byte-for-byte intact, special characters included. Items carry `links`,
+  `name`, `scope`, `value` and `version`.
+- 65,534 characters and above: the limit is **65,534 bytes**, not
+  characters (`é` is two bytes in UTF-8, so the 65,534-character value was
+  69,903 bytes). `SAS.symput` raised nothing in Python. SAS logged
+  `ERROR: The length of the value of the macro variable … exceeds the
+  maximum length (65534)`, stored a truncated prefix (61,438 characters
+  read back), and set **`SYSCC` to 1012**.
+
+**What this establishes.** Documented limit agrees, in bytes. One `GET`
+returns a snapshot intact. An oversized one is worse than truncated: it
+silently turns a successful run into a failed one, because `SYSCC` is this
+extension's success signal (ADR-0014). Anything sent this way must be capped
+in UTF-8 bytes inside Python, before `SAS.symput`.
+
+### Finding 14.12 — Python's working directory is the session's `getFiles` directory, and reads a 6 MB file in 1.6 s (2026-12-01)
+
+**Observed** (same approval, a second throwaway session, deleted
+afterwards): Python's `os.getcwd()` is the session's own directory under
+the compute server's run path. The session's `getFiles` relation resolves
+to that same directory (its `name` is the directory name; the link's
+`type` lacks `+json`, as finding 14 recorded, and sending it bare as
+`Accept` is a `406`). `getDirectoryMembers` listed both files Python had
+written, with `size` matching the bytes on disk. `getFile` returned them
+intact: 120,008 bytes in 0.43 s, 6,000,009 bytes in 1.61 s. `deleteFile`
+without `If-Match` → `428`, the precondition ADR-0019's cleanup already
+satisfies.
+
+**What this establishes.** A file is a working route with no size ceiling
+short of ADR-0019's 10 MiB fetch cap. It costs a `getFile` and a
+conditional `deleteFile` per run on top of the listing ADR-0019 already
+does, against one `GET` for a macro variable.

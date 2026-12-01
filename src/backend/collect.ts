@@ -63,6 +63,9 @@ export async function collect(
     value: {
       succeeded: settled.value.succeeded,
       diagnostics: settled.value.diagnostics,
+      ...(settled.value.variables === undefined
+        ? {}
+        : { variables: settled.value.variables }),
       outputs,
     },
   };

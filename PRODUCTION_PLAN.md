@@ -1077,6 +1077,13 @@ carries the 1.0.0 version bump.
 > only if Sean adds features later. See `docs/phases/phase-13.md`'s "Phase
 > 13 housekeeping" Runbook entry.
 
+> **Amended 2026-11-27 (Sean's own call): Phase 14 is opened.** A user
+> asked for Pylance to stop flagging Viya-only packages and for a variable
+> viewer; Sean added both, with research into running more than one thing
+> at once. Still no 1.0, and releases stay in preview. F1 is not included.
+> The concurrency outcome may amend ADR-0012 and is put to Sean as its own
+> decision. See `docs/phases/phase-14.md`.
+
 > **What 1.0 does not require.** The second execution backend does not
 > gate it. That work was all of Phase 13 when this paragraph was written
 > (renumbered from Phase 12 on 2026-09-22 — see the amendment above); since

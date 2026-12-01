@@ -174,7 +174,8 @@ afterwards found only the two sessions that existed before, and no
 scrubbed from what is recorded here.
 
 - ☑ 14a — scoping and probes (Findings 14.1–14.10).
-- ☐ 14b — the severity override.
+- ☑ 14b — the severity override
+  ([PR #258](https://github.com/Shai-Alit/sas-py-vscode/pull/258)).
 - ☐ 14c — the Variables view, refreshed by every run.
 - ☐ 14d — the SAS Libraries tree refreshed by every run, following the
   active editor's session (decided); probe P6 done (Finding 14.10).
@@ -189,6 +190,29 @@ P6, which created a folder at the top of the shared file share, wrote to it
 from one session and read from another, then deleted the folder
 (`fdelete` `0`, `fileexist` `0` afterwards) and both sessions (Finding
 14.10).
+
+### 14b — the "stub only" warning is quieted, 2026-11-28 to 2026-12-01
+
+When the stub sync writes a tree, it also sets
+`python.analysis.diagnosticSeverityOverrides.reportMissingModuleSource` to
+`"none"` at workspace scope. It does this only if no scope (workspace
+folder, workspace or user) already sets that rule, and it keeps any other
+rules already in the workspace object. A value that is not an object gets
+a log line naming its scope and is left alone. The logic is
+`src/run/severityOverrideSetting.ts`, behind a two-method port, so the unit
+tier covers the decision, the merge and both failure paths. The
+adversarial pass before the push moved the logic there and added the
+unreadable-value log line (`80b132a`).
+
+Manual items 14.1–14.5 (`docs/dev/manual-tests/phase-14.md`) pass, but
+only after the procedure was rewritten twice. The first version made the
+tester create folders and settings by hand. Its git-based reset deleted
+the untracked 14.2 fixture. And its test file imported a package without
+using it, so Pylance's own unused-import warning looked like the warning
+under test. The procedure now uses ready-made folders under
+`docs/dev/manual-tests/fixtures/phase-14/` and a `reset.mjs` that removes
+only what a refresh creates. It also checks that the stubs and `stubPath`
+were written before judging the squiggle.
 
 ---
 

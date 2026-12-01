@@ -97,6 +97,7 @@ function silentChannel(): vscode.OutputChannel {
     appendLine: () => undefined,
     replace: () => undefined,
     clear: () => undefined,
+    // eslint-disable-next-line @typescript-eslint/no-deprecated -- a fake implementing OutputChannel; defining `show` matches its deprecated (column, preserveFocus) overload too, nothing calls that form
     show: () => undefined,
     hide: () => undefined,
     dispose: () => undefined,

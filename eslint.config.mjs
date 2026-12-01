@@ -271,6 +271,19 @@ export default tseslint.config(
     },
   },
 
+  // typescript-eslint 8.74 added `no-unsafe-class-instance-assignment` to
+  // strictTypeChecked. Every hit in this repository was `vscode.Disposable`,
+  // which the VS Code API is designed to take structurally: `{ dispose() {} }`
+  // and the return value of `onDidChange…` are the documented way to supply
+  // one. It even flags those `onDidChange…` return values, and it takes no
+  // option to exempt a class, so it is off for every TypeScript block.
+  {
+    files: ["src/**/*.ts", "test/**/*.ts"],
+    rules: {
+      "@typescript-eslint/no-unsafe-class-instance-assignment": "off",
+    },
+  },
+
   // Build and tooling scripts: plain ESM, no type information available.
   {
     files: ["**/*.mjs"],

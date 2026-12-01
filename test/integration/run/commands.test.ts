@@ -121,6 +121,7 @@ function fakeOutputChannel(): vscode.OutputChannel {
     clear() {
       /* no-op */
     },
+    // eslint-disable-next-line @typescript-eslint/no-deprecated -- a fake implementing OutputChannel; defining `show` matches its deprecated (column, preserveFocus) overload too, nothing calls that form
     show() {
       /* no-op */
     },

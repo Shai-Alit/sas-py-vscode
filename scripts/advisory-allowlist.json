@@ -85,13 +85,40 @@
     "replaces secretlint's globby with tinyglobby), but ovsx 1.2.0 still wants",
     "@vscode/vsce ^3.7.1, so a vsce major bump alone would not clear it, and",
     "overriding vsce under ovsx outside its declared range is a publishing-tool",
-    "risk this entry is cheaper than."
+    "risk this entry is cheaper than.",
+    "",
+    "On 2026-12-01 the dev-tooling bump (#257) found 30 dev-tree advisories that",
+    "had piled up on main since the last deps-touching PR (undici, vite,",
+    "follow-redirects, fast-uri, markdown-it, cross-spawn, qs and others). The",
+    "bump plus `npm audit fix` (no --force) cleared 26 of them with a lockfile",
+    "refresh. The braces entry (GHSA-VFJ7-8CJW-P6XM) no longer matches anything",
+    "and is deleted. The four left, two glob and two minimatch (all moderate), are",
+    "carried below: their fixes are glob >= 14.0.6 and minimatch >= 11.0.8, and",
+    "every parent (mocha, c8's test-exclude, @vscode/vsce, @vscode/l10n-dev)",
+    "declares glob ^13 or ^10 and minimatch ^10 or ^9. The child-override route",
+    "would mean overriding a major outside its declared range under the test and",
+    "packaging tools, the same risk the braces entry above weighed and declined."
   ],
   "allowed": [
     {
-      "id": "GHSA-VFJ7-8CJW-P6XM",
-      "why": "braces <= 3.0.3 (no patched release exists) is reached only through @vscode/vsce -> secretlint -> globby -> fast-glob -> micromatch, in the dev tree. It runs at package time over this repository's own files, on glob patterns the packaging tooling supplies; no untrusted pattern reaches it, and nothing on this path ships in the .vsix. Re-check when braces publishes a fix or ovsx accepts @vscode/vsce 4, which drops the path.",
-      "expires": "2026-12-31"
+      "id": "GHSA-3G3M-2FJR-6PW4",
+      "why": "glob < 13.0.7: an AbortSignal timeout does not stop traversal. Reached through mocha, c8 (test-exclude), @vscode/vsce and @vscode/l10n-dev, in the dev tree only. They walk this repository's own files with patterns from its own config and never pass an AbortSignal, so the bypass has nothing to bypass. The fixed line (14.0.6+) is outside every parent's declared range. Re-check when mocha or @vscode/vsce moves to glob 14.",
+      "expires": "2027-03-01"
+    },
+    {
+      "id": "GHSA-QXR8-Q827-836C",
+      "why": "glob 13.0.5-14.0.5: `ignore` patterns skip the brace-expansion cap (CPU denial of service from a crafted ignore pattern). Same dev-only parents as GHSA-3G3M-2FJR-6PW4; every ignore pattern comes from this repository's own config or the tools' defaults, never from untrusted input. Fixed only in 14.0.6+, outside the parents' ranges.",
+      "expires": "2027-03-01"
+    },
+    {
+      "id": "GHSA-G3HV-75WG-M249",
+      "why": "minimatch 7.0.0-11.0.0: globparts amplification (CPU denial of service from a crafted pattern). Reached through glob's minimatch under the same dev-only test and packaging tools; patterns are the repository's own. The fix (11.0.1+) is outside the ^9 and ^10 ranges glob and its parents declare.",
+      "expires": "2027-03-01"
+    },
+    {
+      "id": "GHSA-C859-JR93-M5J4",
+      "why": "minimatch 7.4.0-11.0.7: minimatch.escape() output can match more or less than the literal input. Nothing in this repository calls escape(), and the dev-only tools that pull minimatch in match the repository's own patterns. Fixed in 11.0.8+, outside the parents' ^9 and ^10 ranges.",
+      "expires": "2027-03-01"
     }
   ]
 }

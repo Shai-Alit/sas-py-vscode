@@ -232,11 +232,14 @@ is still no next phase; a patch release follows only if a fix is needed.
 **Phase 14 (Workspace insight and concurrency) opened 2026-11-27 — Sean's
 call, from a user request — and is the current phase.** Read
 [`docs/phases/phase-14.md`](docs/phases/phase-14.md). 14a (scoping and
-probes, Findings 14.1–14.10) is written on branch `docs/14a-scope`, not yet
-merged. Requirement (Sean): the Variables view and the SAS Libraries tree
-refresh themselves when a user runs code. Slices: 14b (quiet Pylance's
-"stub only" warning), 14c (a Variables view), 14d (the libraries tree
-refreshed after every run). **14e's concurrency decision is Sean's**
+probes, Findings 14.1–14.10) merged as
+[PR #256](https://github.com/Shai-Alit/sas-py-vscode/pull/256) (squash
+`4d2ed76`). **14b (quiet Pylance's "stub only" warning) is done and in
+review as [PR #258](https://github.com/Shai-Alit/sas-py-vscode/pull/258)**;
+manual items 14.1–14.5 pass. Requirement (Sean): the Variables view and the
+SAS Libraries tree refresh themselves when a user runs code. **Next: 14c**
+(a Variables view), then 14d (the libraries tree refreshed after every
+run). **14e's concurrency decision is Sean's**
 (background runs through Job Execution, a utility session, or SAS/CONNECT
 helpers, which are blocked here — Finding 14.6); 14b–14d do not wait on
 it. F1 is not part of Phase 14.

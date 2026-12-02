@@ -32,6 +32,12 @@ import {
   SYNTAX_CHECK_RECOVERY,
 } from "../../src/backend/procPython";
 import { DATAFRAME_GRID_MIME } from "../../src/backend/dataFrameGrid";
+import {
+  VARIABLES_BOUNDARY_STATEMENT,
+  VARIABLES_BYTES,
+  VARIABLES_FILEREF_NAME,
+  VARIABLES_STEP,
+} from "../../src/backend/variablesSnapshot";
 import { ODS_BODY_FILE_NAME } from "../../src/backend/richOutput";
 import { type BackendResult } from "../../src/backend/problems";
 import {
@@ -308,6 +314,16 @@ interface RouterOptions {
   flushSyscc?: string;
   /** Overrides that variable's read outright. */
   flushSysccReply?: Reply;
+  /** The value of the macro variable `VARIABLES_STEP` saves the Variables
+   * helper's `SYSCC` in (14c). Absent means the filter matches nothing. */
+  variablesSyscc?: string;
+  /** The value of the snapshot's own macro variable, `PYVIYA_VARS`. Absent
+   * means the filter matches nothing. */
+  variablesValue?: string;
+  /** Overrides the snapshot variable's read outright. */
+  variablesValueReply?: Reply;
+  /** Holds the snapshot variable's first read until this settles. */
+  variablesValueGate?: Promise<Reply>;
   /** Other fixed filerefs the session already holds, the way
    * {@link startupAssigned} holds the snippet's: `assign` answers
    * `400`/5402 and the `files` collection lists each one. */
@@ -594,6 +610,22 @@ function router(opts: RouterOptions): {
             return opts.startupSyscc === undefined
               ? ok({ count: 0, items: [] })
               : ok({ count: 1, items: [{ name, value: opts.startupSyscc }] });
+          }
+          if (name === "PYVIYA_VARSCC") {
+            return opts.variablesSyscc === undefined
+              ? ok({ count: 0, items: [] })
+              : ok({ count: 1, items: [{ name, value: opts.variablesSyscc }] });
+          }
+          if (name === "PYVIYA_VARS") {
+            if (opts.variablesValueGate !== undefined) {
+              return await opts.variablesValueGate;
+            }
+            if (opts.variablesValueReply !== undefined) {
+              return opts.variablesValueReply;
+            }
+            return opts.variablesValue === undefined
+              ? ok({ count: 0, items: [] })
+              : ok({ count: 1, items: [{ name, value: opts.variablesValue }] });
           }
           if (name === "PYVIYA_FLUSHCC") {
             if (opts.flushSysccReply !== undefined) {
@@ -4710,5 +4742,439 @@ describe("ProcPythonBackend: a notebook cell displays its result (ADR-0046)", ()
         `proc python infile=${CELL_RUNNER_FILEREF_NAME};`,
       ),
     );
+  });
+});
+
+describe("ProcPythonBackend: a run captures its variables for the Variables view (14c)", () => {
+  /** The `source` echo of the helper step's first line. */
+  const VARIABLES_BOUNDARY = line(
+    `80   ${VARIABLES_BOUNDARY_STATEMENT}`,
+    "source",
+  );
+  const FLUSH_BOUNDARY = line(`75   ${FLUSH_BOUNDARY_STATEMENT}`, "source");
+  const SNAPSHOT = JSON.stringify({
+    format: 1,
+    omitted: 2,
+    variables: [
+      { name: "x", type: "int", module: "builtins", value: "41" },
+      {
+        name: "df",
+        type: "DataFrame",
+        module: "pandas.core.frame",
+        shape: [1000, 3],
+        bytes: 24128,
+      },
+    ],
+  });
+
+  type Options = Parameters<ProcPythonBackend["execute"]>[1];
+  const SCRIPT: Options = { freshNamespace: true, captureVariables: true };
+
+  function backendWith(
+    client: ComputeClient,
+    background: string[] = [],
+  ): ProcPythonBackend {
+    return new ProcPythonBackend(
+      client,
+      session(),
+      dialect(),
+      guard(),
+      (reason) => background.push(reason),
+    );
+  }
+
+  async function run(
+    backend: ProcPythonBackend,
+    options: Options,
+  ): Promise<{
+    readonly outputs: RichOutput[];
+    readonly settled: Awaited<ExecutionHandle["done"]>;
+  }> {
+    const accepted = accept(await backend.execute(fakeProgram(), options));
+    const outputs = await collect(accepted.outputs);
+    return { outputs, settled: await accepted.done };
+  }
+
+  function snapshotReads(requests: readonly ComputeRequest[]): number {
+    return requests.filter(
+      (request) =>
+        request.link.rel === "variables" &&
+        variableName(request.link.href) === "PYVIYA_VARS",
+    ).length;
+  }
+
+  it("uploads the helper once, runs its step last, keeps its log out, and returns the snapshot", async () => {
+    const background: string[] = [];
+    const { client, requests } = router({
+      syscc: "0",
+      variablesSyscc: "0",
+      variablesValue: SNAPSHOT,
+      logLines: [line("printed"), VARIABLES_BOUNDARY, line("helper noise")],
+    });
+    const backend = backendWith(client, background);
+    await backend.connect();
+
+    const { outputs, settled } = await run(backend, SCRIPT);
+    assert.deepEqual(background, []);
+    // The router serves its log lines to the first job only, so the second
+    // has no boundary to find; it is here to count the uploads.
+    await run(backend, SCRIPT);
+
+    assert.ok(settled.ok);
+    assert.ok(settled.value.succeeded);
+    assert.deepEqual(texts(outputs), ["printed\n"]);
+    assert.deepEqual(
+      settled.value.variables?.variables.map((v) => v.name),
+      ["x", "df"],
+    );
+    assert.equal(settled.value.variables.omitted, 2);
+
+    const helperAssigns = requests.filter(
+      (request) =>
+        request.link.rel === "assign" &&
+        (request.body as { name: string }).name === VARIABLES_FILEREF_NAME,
+    );
+    assert.equal(helperAssigns.length, 1);
+    const uploads = requests.filter((request) => request.link.rel === "upload");
+    assert.deepEqual(uploads[0]?.rawBody, VARIABLES_BYTES);
+
+    const [code = []] = jobCodes(requests);
+    const helperAt = code.indexOf(VARIABLES_STEP[0] ?? "");
+    const userAt = code.findIndex((statement) =>
+      /^proc python restart infile=PY\d{6};$/.test(statement),
+    );
+    assert.ok(userAt !== -1 && helperAt > userAt);
+    assert.deepEqual(
+      code.slice(helperAt, helperAt + VARIABLES_STEP.length),
+      VARIABLES_STEP,
+    );
+    assert.equal(
+      code.at(helperAt + VARIABLES_STEP.length),
+      ODS_WRAPPER_AFTER[0],
+    );
+  });
+
+  it("runs the helper after the figure flush, and ends the flush's lines at its boundary", async () => {
+    const { client, requests } = router({
+      syscc: "0",
+      flushSyscc: "0",
+      variablesSyscc: "0",
+      variablesValue: SNAPSHOT,
+      logLines: [
+        line("cell printed"),
+        FLUSH_BOUNDARY,
+        line("flush printed"),
+        VARIABLES_BOUNDARY,
+        line("helper printed"),
+      ],
+    });
+    const backend = backendWith(client);
+    await backend.connect();
+
+    const { outputs, settled } = await run(backend, {
+      freshNamespace: false,
+      displayResults: true,
+      captureVariables: true,
+    });
+
+    assert.ok(settled.ok);
+    assert.deepEqual(texts(outputs), ["cell printed\n"]);
+    assert.equal(settled.value.variables?.variables.length, 2);
+    const [code = []] = jobCodes(requests);
+    assert.ok(
+      code.indexOf(VARIABLES_STEP[0] ?? "") >
+        code.indexOf(FIGURE_FLUSH_STEP[0] ?? ""),
+    );
+  });
+
+  it("still reads the flush's result when the helper's boundary ends the flush's lines (review of 14c)", async () => {
+    const background: string[] = [];
+    const { client, requests } = router({
+      syscc: "0",
+      flushSyscc: "0",
+      variablesSyscc: "0",
+      variablesValue: SNAPSHOT,
+      logLines: [line("cell printed"), FLUSH_BOUNDARY, VARIABLES_BOUNDARY],
+    });
+    const backend = backendWith(client, background);
+    await backend.connect();
+
+    const { settled } = await run(backend, {
+      freshNamespace: false,
+      displayResults: true,
+      captureVariables: true,
+    });
+
+    assert.ok(settled.ok);
+    assert.deepEqual(background, []);
+    assert.equal(
+      requests.filter(
+        (request) =>
+          request.link.rel === "variables" &&
+          variableName(request.link.href) === "PYVIYA_FLUSHCC",
+      ).length,
+      1,
+    );
+  });
+
+  it("reports a failing flush to the cell when the helper runs after it", async () => {
+    const background: string[] = [];
+    const { client } = router({
+      syscc: "0",
+      flushSyscc: "1012",
+      variablesSyscc: "0",
+      variablesValue: SNAPSHOT,
+      logLines: [
+        line("cell printed"),
+        FLUSH_BOUNDARY,
+        line("Traceback (most recent call last):"),
+        line("OSError: disk full"),
+        VARIABLES_BOUNDARY,
+      ],
+    });
+    const backend = backendWith(client, background);
+    await backend.connect();
+
+    const { outputs, settled } = await run(backend, {
+      freshNamespace: false,
+      displayResults: true,
+      captureVariables: true,
+    });
+
+    assert.ok(settled.ok);
+    assert.ok(settled.value.succeeded);
+    assert.equal(settled.value.variables?.variables.length, 2);
+    const shown = texts(outputs);
+    assert.equal(shown[0], "cell printed\n");
+    assert.match(shown[1] ?? "", /open matplotlib figures failed/);
+    assert.match(
+      background.join("\n"),
+      /the cell's figure flush failed \(SYSCC=1012\)/,
+    );
+  });
+
+  it("settles a run cancelled during the snapshot read as cancelled, without a warning about the read", async () => {
+    const background: string[] = [];
+    const gate = deferred<Reply>();
+    const { client, requests } = router({
+      syscc: "0",
+      variablesSyscc: "0",
+      variablesValueGate: gate.promise,
+      logLines: [VARIABLES_BOUNDARY],
+    });
+    const backend = backendWith(client, background);
+    await backend.connect();
+    const accepted = accept(await backend.execute(fakeProgram(), SCRIPT));
+    // Not awaited: the outputs close only once the run ends, behind the gate.
+    const drained = collect(accepted.outputs);
+    for (let tick = 0; tick < 200 && snapshotReads(requests) === 0; tick += 1) {
+      await flush();
+    }
+    assert.equal(snapshotReads(requests), 1);
+
+    const cancelled = await backend.cancel(accepted);
+    assert.ok(cancelled.ok);
+    gate.resolve(rejected("compute-rejected", "500 Internal Server Error"));
+    const settled = await accepted.done;
+    await drained;
+
+    assert.ok(!settled.ok);
+    assert.equal(settled.problem.code, "cancelled");
+    assert.deepEqual(background, []);
+  });
+
+  it("neither uploads the helper nor reads a snapshot when captureVariables is absent", async () => {
+    const { client, requests } = router({ syscc: "0" });
+    const backend = backendWith(client);
+    await backend.connect();
+
+    const { settled } = await run(backend, { freshNamespace: true });
+
+    assert.ok(settled.ok);
+    assert.equal(settled.value.variables, undefined);
+    assert.ok(
+      !jobCodes(requests).some((code) =>
+        code.some((statement) => statement.includes("PYVVARS")),
+      ),
+    );
+    assert.equal(snapshotReads(requests), 0);
+  });
+
+  it("does not read the snapshot when the helper's boundary never arrives, since it could be an earlier run's", async () => {
+    const background: string[] = [];
+    const { client, requests } = router({
+      syscc: "0",
+      variablesValue: SNAPSHOT,
+      logLines: [line("printed")],
+    });
+    const backend = backendWith(client, background);
+    await backend.connect();
+
+    const { settled } = await run(backend, SCRIPT);
+
+    assert.ok(settled.ok);
+    assert.ok(settled.value.succeeded);
+    assert.equal(settled.value.variables, undefined);
+    assert.equal(snapshotReads(requests), 0);
+    assert.match(
+      background.join("\n"),
+      /never showed where the Variables view's snapshot began/,
+    );
+  });
+
+  it("logs a failed helper step and returns no snapshot, leaving the run's success alone", async () => {
+    const background: string[] = [];
+    const { client, requests } = router({
+      syscc: "0",
+      variablesSyscc: "1012",
+      variablesValue: SNAPSHOT,
+      logLines: [
+        line("printed"),
+        VARIABLES_BOUNDARY,
+        line("Traceback (most recent call last):"),
+        line("RuntimeError: boom"),
+      ],
+    });
+    const backend = backendWith(client, background);
+    await backend.connect();
+
+    const { outputs, settled } = await run(backend, SCRIPT);
+
+    assert.ok(settled.ok);
+    assert.ok(settled.value.succeeded);
+    assert.deepEqual(texts(outputs), ["printed\n"]);
+    assert.equal(settled.value.variables, undefined);
+    assert.equal(snapshotReads(requests), 0);
+    assert.match(
+      background.join("\n"),
+      /the Variables view's snapshot failed \(SYSCC=1012\)/,
+    );
+  });
+
+  it("logs a failed read and returns no snapshot", async () => {
+    const background: string[] = [];
+    const { client } = router({
+      syscc: "0",
+      variablesSyscc: "0",
+      variablesValueReply: rejected(
+        "compute-rejected",
+        "500 Internal Server Error",
+      ),
+      logLines: [VARIABLES_BOUNDARY],
+    });
+    const backend = backendWith(client, background);
+    await backend.connect();
+
+    const { settled } = await run(backend, SCRIPT);
+
+    assert.ok(settled.ok);
+    assert.ok(settled.value.succeeded);
+    assert.equal(settled.value.variables, undefined);
+    assert.match(
+      background.join("\n"),
+      /could not read the Variables view's snapshot/,
+    );
+  });
+
+  for (const [label, value] of [
+    ["an empty value (the helper did not finish)", ""],
+    ["a value that is not a snapshot", '{"format":2}'],
+  ] as const) {
+    it(`logs ${label} and returns no snapshot`, async () => {
+      const background: string[] = [];
+      const { client } = router({
+        syscc: "0",
+        variablesSyscc: "0",
+        variablesValue: value,
+        logLines: [VARIABLES_BOUNDARY],
+      });
+      const backend = backendWith(client, background);
+      await backend.connect();
+
+      const { settled } = await run(backend, SCRIPT);
+
+      assert.ok(settled.ok);
+      assert.equal(settled.value.variables, undefined);
+      assert.match(
+        background.join("\n"),
+        /missing or not in the expected form/,
+      );
+    });
+  }
+
+  it("logs a missing snapshot variable the same way", async () => {
+    const background: string[] = [];
+    const { client } = router({
+      syscc: "0",
+      variablesSyscc: "0",
+      logLines: [VARIABLES_BOUNDARY],
+    });
+    const backend = backendWith(client, background);
+    await backend.connect();
+
+    const { settled } = await run(backend, SCRIPT);
+
+    assert.ok(settled.ok);
+    assert.equal(settled.value.variables, undefined);
+    assert.match(background.join("\n"), /missing or not in the expected form/);
+  });
+
+  it("runs the program without capture when the helper cannot be uploaded, and tries again next run", async () => {
+    const background: string[] = [];
+    const { client, requests } = router({
+      syscc: "0",
+      variablesSyscc: "0",
+      variablesValue: SNAPSHOT,
+      assignReplyFor: {
+        [VARIABLES_FILEREF_NAME]: rejected(
+          "compute-rejected",
+          "500 Internal Server Error",
+        ),
+      },
+      logLines: [line("printed")],
+    });
+    const backend = backendWith(client, background);
+    await backend.connect();
+
+    const { outputs, settled } = await run(backend, SCRIPT);
+    await run(backend, SCRIPT);
+
+    assert.ok(settled.ok);
+    assert.ok(settled.value.succeeded);
+    assert.deepEqual(texts(outputs), ["printed\n"]);
+    assert.equal(settled.value.variables, undefined);
+    assert.ok(!(jobCodes(requests)[0] ?? []).includes(VARIABLES_STEP[0] ?? ""));
+    assert.match(
+      background[0] ?? "",
+      /could not upload the Variables view's helper/,
+    );
+    const helperAssigns = requests.filter(
+      (request) =>
+        request.link.rel === "assign" &&
+        (request.body as { name: string }).name === VARIABLES_FILEREF_NAME,
+    );
+    assert.equal(helperAssigns.length, 2);
+  });
+
+  it("stops the run when the session is gone while uploading the helper", async () => {
+    const { client } = router({
+      syscc: "0",
+      assignReplyFor: {
+        [VARIABLES_FILEREF_NAME]: {
+          ok: false,
+          reason: "gone",
+          problem: { code: "session-gone", error: { status: 404 } } as never,
+        },
+      },
+    });
+    const backend = backendWith(client);
+    await backend.connect();
+
+    const accepted = accept(await backend.execute(fakeProgram(), SCRIPT));
+    await collect(accepted.outputs);
+    const settled = await accepted.done;
+
+    assert.ok(!settled.ok);
+    assert.equal(settled.problem.code, "backend-gone");
   });
 });

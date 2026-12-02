@@ -224,6 +224,16 @@ import {
 } from "./cellRunner";
 import { DATAFRAME_GRID_MIME } from "./dataFrameGrid";
 import {
+  isVariablesBoundary,
+  parseVariablesSnapshot,
+  VARIABLES_BYTES,
+  VARIABLES_FILEREF_NAME,
+  VARIABLES_MACRO_NAME,
+  VARIABLES_STEP,
+  VARIABLES_SYSCC_NAME,
+  type VariablesSnapshot,
+} from "./variablesSnapshot";
+import {
   ENVIRONMENT_PROBE_FILENAME,
   environmentProbeStatements,
   MAX_ENVIRONMENT_PROBE_BYTES,
@@ -325,6 +335,9 @@ const STARTUP_STEP_LABEL = "the profile's Python startup snippet";
 
 /** How the figure flush's step is named in a logged failure (ADR-0046). */
 const FLUSH_STEP_LABEL = "the cell's figure flush";
+
+/** How the Variables view's step is named in a logged failure (14c). */
+const VARIABLES_STEP_LABEL = "the Variables view's snapshot";
 
 /**
  * The statements between the snippet's step and the user's (ADR-0041).
@@ -803,6 +816,10 @@ export class ProcPythonBackend implements ExecutionBackend {
    * connection. A failed upload leaves it `false`, so the next cell tries
    * again. */
   private cellHelpersUploaded = false;
+  /** Set once the Variables view's helper is in its fileref for this
+   * connection (14c). A failed upload leaves it `false`, so the next run
+   * tries again. */
+  private variablesHelperUploaded = false;
   /** Whether the next job must seed the snippet even without a restart: a
    * session this connect created, whose interpreter has not run it yet.
    * Cleared once a job that ran the snippet has settled. */
@@ -1329,6 +1346,25 @@ export class ProcPythonBackend implements ExecutionBackend {
         }
       }
 
+      // 14c: capturing the globals is best-effort too. Only a cancel or a
+      // lost session stops the run; anything else runs it without capture.
+      let capture = false;
+      if (opts.captureVariables === true) {
+        const helper = await this.uploadVariablesHelper(run.controller.signal);
+        if (helper.ok) {
+          capture = true;
+        } else if (
+          helper.problem.code === "cancelled" ||
+          helper.problem.code === "backend-gone"
+        ) {
+          return helper;
+        } else {
+          this.onBackgroundFailure?.(
+            `could not upload the Variables view's helper, so this run's variables were not captured: ${helper.reason}`,
+          );
+        }
+      }
+
       const created = await this.createRunFileref(run);
       if (!created.ok) return created;
       const { fileref, name: filerefName } = created.value;
@@ -1397,6 +1433,7 @@ export class ProcPythonBackend implements ExecutionBackend {
           ...ODS_WRAPPER_BEFORE,
           ...startupStep,
           ...userStep,
+          ...(capture ? VARIABLES_STEP : []),
           ...ODS_WRAPPER_AFTER,
           ...QUIET_NOTES_AFTER,
         ],
@@ -1424,6 +1461,14 @@ export class ProcPythonBackend implements ExecutionBackend {
       let boundarySeen = false;
       let inFlush = false;
       const flushLines: string[] = [];
+      // 14c: after the snapshot step's echo, every line is the helper's,
+      // kept apart the same way as the flush's. It runs last, so it ends
+      // the flush's lines too.
+      let inVariables = false;
+      const variablesLines: string[] = [];
+      // The helper's boundary ends the flush's lines, so whether the flush
+      // ran is kept apart from whether its lines are still being read.
+      let flushSeen = false;
       const startupLines: LogLine[] = [];
       const showStartupLines = (): void => {
         inStartup = false;
@@ -1435,7 +1480,8 @@ export class ProcPythonBackend implements ExecutionBackend {
       for await (const event of stream.events) {
         if (event.kind === "dropped") {
           if (inStartup) showStartupLines();
-          if (!inFlush) relay.push(droppedLinesOutput(event.lines));
+          if (!inFlush && !inVariables)
+            relay.push(droppedLinesOutput(event.lines));
           continue;
         }
         if (seeding && !boundarySeen && isStartupBoundary(event.line)) {
@@ -1443,14 +1489,30 @@ export class ProcPythonBackend implements ExecutionBackend {
           inStartup = false;
           continue;
         }
-        if (display && !inFlush && isFlushBoundary(event.line)) {
+        if (capture && !inVariables && isVariablesBoundary(event.line)) {
+          if (inStartup) showStartupLines();
+          inFlush = false;
+          inVariables = true;
+          continue;
+        }
+        if (
+          display &&
+          !inFlush &&
+          !inVariables &&
+          isFlushBoundary(event.line)
+        ) {
           if (inStartup) showStartupLines();
           inFlush = true;
+          flushSeen = true;
           continue;
         }
         if (isNoiseLine(event.line.type)) continue;
         if (inStartup) {
           startupLines.push(event.line);
+          continue;
+        }
+        if (inVariables) {
+          variablesLines.push(event.line.line);
           continue;
         }
         if (inFlush) {
@@ -1512,7 +1574,7 @@ export class ProcPythonBackend implements ExecutionBackend {
       // Same reasoning as the snippet's: without the flush's echo,
       // `PYVIYA_FLUSHCC` may still hold an earlier cell's value.
       if (display) {
-        if (inFlush) {
+        if (flushSeen) {
           const flush = await this.readStepResult(
             run.controller.signal,
             FLUSH_SYSCC_NAME,
@@ -1525,6 +1587,17 @@ export class ProcPythonBackend implements ExecutionBackend {
             `could not tell whether ${FLUSH_STEP_LABEL} succeeded: the job's log never showed where its step ended, so its result was not read`,
           );
         }
+      }
+
+      // 14c: after the program's own result, which a failed capture never
+      // changes.
+      if (capture) {
+        const variables = await this.readVariablesSnapshot(
+          run.controller.signal,
+          inVariables,
+          variablesLines,
+        );
+        if (variables !== undefined) outcome = { ...outcome, variables };
       }
 
       // ADR-0019: reached only once a genuine `ExecutionOutcome` is about to
@@ -1749,6 +1822,74 @@ export class ProcPythonBackend implements ExecutionBackend {
     }
     this.cellHelpersUploaded = true;
     return { ok: true, value: undefined };
+  }
+
+  /** Uploads the Variables view's helper once per connection (14c). */
+  private async uploadVariablesHelper(
+    signal: AbortSignal,
+  ): Promise<BackendResult<void>> {
+    if (this.variablesHelperUploaded) return { ok: true, value: undefined };
+    const uploaded = await this.uploadFixedFileref(
+      VARIABLES_FILEREF_NAME,
+      VARIABLES_BYTES,
+      signal,
+      "running the program",
+    );
+    if (!uploaded.ok) return uploaded;
+    this.variablesHelperUploaded = true;
+    return { ok: true, value: undefined };
+  }
+
+  /**
+   * Reads the snapshot the helper left (14c, Finding 14.11), or `undefined`
+   * if there is none to show. Every failure goes to
+   * {@link onBackgroundFailure} and none fails the run. Without the step's
+   * echo there is no sign the helper ran this job, so the macro variable is
+   * not read at all: it could hold an earlier run's snapshot.
+   */
+  private async readVariablesSnapshot(
+    signal: AbortSignal,
+    boundarySeen: boolean,
+    lines: readonly string[],
+  ): Promise<VariablesSnapshot | undefined> {
+    // A cancel that landed after the job ended settles the run as cancelled
+    // just below; a warning about a read it interrupted would only mislead.
+    if (this.isCurrentRunAborted()) return undefined;
+    if (!boundarySeen) {
+      this.onBackgroundFailure?.(
+        `could not capture this run's variables: the job's log never showed where ${VARIABLES_STEP_LABEL} began`,
+      );
+      return undefined;
+    }
+    const failed = await this.readStepResult(
+      signal,
+      VARIABLES_SYSCC_NAME,
+      VARIABLES_STEP_LABEL,
+      lines,
+    );
+    if (failed !== undefined) return undefined;
+    const read = await readVariable(
+      this.client,
+      this.session,
+      VARIABLES_MACRO_NAME,
+      { signal },
+    );
+    if (!read.ok) {
+      if (!this.isCurrentRunAborted()) {
+        this.onBackgroundFailure?.(
+          `could not read ${VARIABLES_STEP_LABEL}: ${read.reason}`,
+        );
+      }
+      return undefined;
+    }
+    const snapshot =
+      read.value === undefined ? undefined : parseVariablesSnapshot(read.value);
+    if (snapshot === undefined) {
+      this.onBackgroundFailure?.(
+        `${VARIABLES_STEP_LABEL} was missing or not in the expected form, so this run's variables are not shown`,
+      );
+    }
+    return snapshot;
   }
 
   /**

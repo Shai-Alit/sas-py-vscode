@@ -384,6 +384,11 @@
           "contextualTitle": "%views.commandsView.name%"
         },
         {
+          "id": "pythonOnViya.variablesView",
+          "name": "%views.variablesView.name%",
+          "contextualTitle": "%views.variablesView.name%"
+        },
+        {
           "id": "pythonOnViya.contentExplorer",
           "name": "%views.contentExplorer.name%",
           "contextualTitle": "%views.contentExplorer.name%"

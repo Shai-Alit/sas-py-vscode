@@ -10,6 +10,16 @@ called out under **Changed** with a migration note.
 
 ## [Unreleased]
 
+### Added
+
+- **A Variables view.** The Python on Viya sidebar now lists the variables
+  your last run left on SAS Viya, with each one's type, size and a short
+  value. It refreshes by itself after every Run File, Run Selection and
+  notebook cell, and follows the editor you are in: a Python file shows
+  Run File's variables, a notebook shows its own. It never calls your own
+  objects' `__repr__` or `__len__`, and a DataFrame shows its shape and
+  size, not its contents. See [The Variables view](docs/variables.md).
+
 ### Changed
 
 - **No more yellow squiggle on a Viya-only import.** When Python on Viya

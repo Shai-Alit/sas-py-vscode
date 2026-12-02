@@ -29,6 +29,7 @@ import { registerProfileCommands } from "./profile/commands";
 import { ProfileStore } from "./profile/store";
 import { createBackendCache } from "./run/backendCache";
 import { registerRunCommands } from "./run/commands";
+import { registerVariablesView } from "./variables/variablesView";
 import { createEnvironmentStatusBarItem } from "./run/environmentStatusBar";
 import { EnvironmentStore } from "./run/environmentStore";
 import { createRunTargetStatusBarItem } from "./run/statusBar";
@@ -124,6 +125,21 @@ export function activate(context: vscode.ExtensionContext): void {
   // 13c: the Commands view. It reads the context keys the registrars below
   // set, through `src/contextKeys.ts`, so it needs nothing passed in.
   registerCommandsView(context);
+
+  // 14c: the Variables view. Run File and the notebook controller report
+  // each run's variables to it. Choosing another profile means the next run
+  // is on another session, so every list shown is dropped.
+  const variables = registerVariablesView(context);
+  let viewedProfile = profiles.activeName();
+  context.subscriptions.push(
+    profiles.onDidChange(() => {
+      const active = profiles.activeName();
+      if (active !== viewedProfile) {
+        viewedProfile = active;
+        variables.forgetAll();
+      }
+    }),
+  );
 
   // The run target (ADR-0011): local vs. Viya, kept separately from — but
   // reading — the active profile. Its own workspaceState key, never a
@@ -283,7 +299,7 @@ export function activate(context: vscode.ExtensionContext): void {
     // `onDidSignOut` fires only on the deliberate path (palette / Accounts
     // menu), not on `onDidChangeSessions`'s diff, which also drops a profile a
     // slow renewal missed for one poll.
-    { onDidSignOut: auth.onDidSignOut, backendCache },
+    { onDidSignOut: auth.onDidSignOut, backendCache, variables },
   );
 
   // Phase 6a-ii: the read-only SAS Content tree in its own activity-bar view.
@@ -425,6 +441,7 @@ export function activate(context: vscode.ExtensionContext): void {
     context,
     output,
     notebookBackendCache,
+    variables,
   );
 
   // Phase 11a: the interactive window, built on 9a's own `NOTEBOOK_TYPE` and

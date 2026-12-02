@@ -22,7 +22,9 @@
  *   exactly (so a subclass with its own `__repr__` is not shown), and a
  *   container's items only while they are built-ins too. Lengths come only
  *   from built-in containers. NumPy arrays and pandas objects report shape
- *   and bytes, from their own libraries, never values.
+ *   and bytes, from their own libraries, never values. pandas 3 gives its
+ *   public classes the module `pandas`, pandas 2 `pandas.core.frame` and
+ *   the like (Finding 14.13), so both are matched.
  * - **One awkward name cannot stop it.** Each name's size and value are
  *   worked out inside a `try`; one that raises (`len(range(2**64))` does) is
  *   listed with its type alone.
@@ -156,7 +158,7 @@ export const VARIABLES_SOURCE: readonly string[] = [
   '                extra["shape"] = [int(n) for n in value.shape]',
   '                extra["bytes"] = int(value.nbytes)',
   '                extra["dtype"] = str(value.dtype)',
-  '            elif module.startswith("pandas.") and (kind_name == "DataFrame" or kind_name == "Series"):',
+  '            elif (module == "pandas" or module.startswith("pandas.")) and (kind_name == "DataFrame" or kind_name == "Series"):',
   '                extra["shape"] = [int(n) for n in value.shape]',
   "                usage = value.memory_usage(index=True, deep=False)",
   '                extra["bytes"] = int(usage.sum() if kind_name == "DataFrame" else usage)',

@@ -269,7 +269,13 @@ Python against the review's cases, since the unit tier does no I/O.
 
 `npm run verify` green (2,393 unit; coverage 96.79/96.44/96.63/96.79);
 integration tier green (680 passing); `npm run check:docs` green. Manual
-items 14.6–14.12 (`docs/dev/manual-tests/phase-14.md`) pass (Sean,
+items 14.7–14.12 (`docs/dev/manual-tests/phase-14.md`) pass (Sean,
+2026-12-02). 14.6 was first ticked too, but `frame` and `series` showed no
+shape or size. Probe P10, run for the next slice, found why: verde's pandas
+3 reports its classes' module as `pandas`, and the helper matched only
+`pandas.` and longer (Finding 14.13). The helper now matches both, a new
+integration case covers both module names and a lookalike, and 14.6's
+hover expectation names both. 14.6 passes on the fixed build (Sean,
 2026-12-02).
 
 ---
@@ -493,3 +499,22 @@ satisfies.
 short of ADR-0019's 10 MiB fetch cap. It costs a `getFile` and a
 conditional `deleteFile` per run on top of the listing ADR-0019 already
 does, against one `GET` for a macro variable.
+
+### Finding 14.13 — pandas 3 names its public classes' module `pandas` (2026-12-02)
+
+**Documented:** nothing checked; 14c's helper assumed pandas 2's
+`pandas.core.frame` and `pandas.core.series`.
+
+**Observed** (probe P10, Sean's approval, a throwaway `SAS Studio compute
+context` session, deleted afterwards, read back `404`): Python 3.12.12,
+pandas 3.0.5, NumPy 2.5.3. Read through `type`'s own `__module__`
+descriptor, as the helper reads it: `pd.DataFrame` → `pandas`, `pd.Series`
+→ `pandas`, `np.ndarray` → `numpy`. A string column's dtype reads `str`
+and a `date_range` `datetime64[us]`.
+
+**What this establishes.** The helper's `module.startswith("pandas.")`
+failed for every DataFrame and Series on this deployment, so the view gave
+them no shape or size; manual item 14.6 missed it the first time. The
+helper now accepts `pandas` exactly as well as `pandas.` and longer. A
+type's module name differs between library versions, so any later check of
+one (14c-ii's included) must allow both.

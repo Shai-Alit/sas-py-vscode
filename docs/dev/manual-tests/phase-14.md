@@ -165,7 +165,7 @@ See `docs/phases/phase-14.md`'s 14c entry and [The Variables view](../../variabl
    (**Extensions → … → Install from VSIX**), then **Reload Window**.
 2. **File → Open Folder** on `docs/dev/manual-tests/fixtures/phase-14/14c`.
 3. Connect to your Viya profile. The profile's Python must have `numpy` and
-   `pandas` (verde's does).
+   `pandas` (verde's does: pandas 3.0.5, Finding 14.13).
 4. Open the **Python on Viya** sidebar from the activity bar. The
    **Variables** view sits under **Commands**. Before any run it says *Run a
    Python file or notebook cell on SAS Viya to see the variables it
@@ -192,8 +192,8 @@ See `docs/phases/phase-14.md`'s 14c entry and [The Variables view](../../variabl
     and a size.
   - `slow` reads just `Slow`, and the run did **not** take 3 extra seconds
     (the view never called its `__repr__`).
-  - Hovering `frame` shows `frame: pandas.core.frame.DataFrame` and
-    `shape (1000, 3)`.
+  - Hovering `frame` shows `frame: pandas.DataFrame` (pandas 3; under
+    pandas 2 it reads `pandas.core.frame.DataFrame`) and `shape (1000, 3)`.
   - The run's output shows only what the program printed: no lines from
     the helper.
 

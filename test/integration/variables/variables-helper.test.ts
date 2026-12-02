@@ -21,6 +21,8 @@ import {
  * metaclass whose `__eq__`, `__getattribute__` and instances' `__len__`
  * must never be called, a `range` whose `len()` raises, a type whose
  * `__module__` is `None`, and an entry too large to fit ahead of small ones.
+ * Stand-in pandas classes cover both module names pandas reports (Finding
+ * 14.13).
  */
 
 const PRELUDE = `
@@ -173,6 +175,56 @@ describe("variables helper under a real Python (14c)", function () {
     const snapshot = snapshotOf(run);
     assert.ok(snapshot.omitted > 1000);
     assert.equal(snapshot.variables[0]?.name, "Meta");
+  });
+
+  it("reports shape and bytes for pandas 3's and pandas 2's module names alike", () => {
+    // Stand-ins: the helper reads `shape` and `memory_usage` only on a type
+    // named DataFrame or Series from a pandas module, never by duck typing.
+    const frames = [
+      "class _Usage(list):",
+      "    def sum(self):",
+      "        return sum(self)",
+      "def _frame(module, name, shape, usage):",
+      "    kind = type(name, (), {",
+      "        'shape': shape,",
+      "        'memory_usage': lambda self, index, deep: usage,",
+      "    })",
+      "    kind.__module__ = module",
+      "    return kind()",
+      "frame3 = _frame('pandas', 'DataFrame', (1000, 3), _Usage([128, 8000, 8000, 8000]))",
+      "frame2 = _frame('pandas.core.frame', 'DataFrame', (1000, 3), _Usage([128, 8000, 8000, 8000]))",
+      "series3 = _frame('pandas', 'Series', (1000,), 8128)",
+      "lookalike = _frame('pandas_extra', 'DataFrame', (1, 1), _Usage([1]))",
+    ].join("\n");
+    const byName = new Map(
+      snapshotOf(
+        runHelper(python ?? "", `${PRELUDE}\n${frames}\n`),
+      ).variables.map((entry) => [entry.name, entry]),
+    );
+    for (const [name, module] of [
+      ["frame3", "pandas"],
+      ["frame2", "pandas.core.frame"],
+    ] as const) {
+      assert.deepEqual(byName.get(name), {
+        name,
+        type: "DataFrame",
+        module,
+        shape: [1000, 3],
+        bytes: 24_128,
+      });
+    }
+    assert.deepEqual(byName.get("series3"), {
+      name: "series3",
+      type: "Series",
+      module: "pandas",
+      shape: [1000],
+      bytes: 8128,
+    });
+    assert.deepEqual(byName.get("lookalike"), {
+      name: "lookalike",
+      type: "DataFrame",
+      module: "pandas_extra",
+    });
   });
 
   it("lists only the user's names beside the interpreter's own", () => {

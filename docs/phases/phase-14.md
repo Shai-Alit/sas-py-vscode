@@ -178,7 +178,12 @@ scrubbed from what is recorded here.
   ([PR #258](https://github.com/Shai-Alit/sas-py-vscode/pull/258), squash
   `59788f3`, merged 2026-12-01).
 - ☑ 14c — the Variables view, refreshed by every run (snapshot through a
-  byte-capped macro variable, Findings 14.11–14.12).
+  byte-capped macro variable, Findings 14.11–14.13;
+  [PR #260](https://github.com/Shai-Alit/sas-py-vscode/pull/260), squash
+  `ef21af6`, merged 2026-12-02).
+- ☐ 14c-ii — a Spyder-style Variables table: a sortable grid in the
+  sidebar, and a double-click that opens a variable (decided, Sean,
+  2026-12-02); probes P9 and P10 done.
 - ☐ 14d — the SAS Libraries tree refreshed by every run, following the
   active editor's session (decided); probe P6 done (Finding 14.10).
 - ☐ 14e — Sean's concurrency decision, then its ADR.
@@ -277,6 +282,64 @@ shape or size. Probe P10, run for the next slice, found why: verde's pandas
 integration case covers both module names and a lookalike, and 14.6's
 hover expectation names both. 14.6 passes on the fixed build (Sean,
 2026-12-02).
+
+PR #260's reviews: Codex's one blocking finding on the first push (the
+Variables sink bound to `createNotebookExecutionHandlers`'s `diagnostics`
+parameter) was wrong on inspection. The call passes `undefined` for
+`diagnostics` and the sink fifth, and 14.8 passes. It was answered on the
+thread, unchanged. Codex passed the second push. The Claude reviewer raised
+one nit: `notebookLabel`'s `catch` in `variablesView.ts` falls back to the
+raw surface key without a comment saying why. It is carried into 14c-ii,
+which rewrites that file, rather than spending a CI cycle on a comment.
+Merged 2026-12-02 as squash `ef21af6`.
+
+### 14c-ii decided, probes P9 and P10, 2026-12-02
+
+Sean wants more than 14c's flat list: a table like Spyder's variable
+explorer, where a double-click opens a variable. That matters most for a
+DataFrame (the whole table) and for dicts and nested values, which a
+one-line preview cannot show. He decided it is its own slice, after 14c
+merged. What was established, for the scoping that starts the slice:
+
+- **A tree view cannot do it.** A `TreeView` row is a label and one line of
+  description, with no columns, and VS Code gives a tree item no
+  double-click event (single click, inline actions and context menus only;
+  microsoft/vscode#27823). The Jupyter extension's variable explorer was a
+  webview grid whose double-click opened its data viewer, which is the
+  shape wanted here.
+- **Direction (Sean):** the sidebar becomes a webview view: Name, Type,
+  Size and Value columns, sortable, double-click to open. It reuses the
+  React + ag-grid webview build (ADR-0028).
+- **Recommended, to confirm when scoping.** A DataFrame, Series or
+  `ndarray` opens in the Phase 7 data viewer through a new `TableSource`
+  that pages from pandas, one small job per page, rather than copying the
+  frame to `WORK` with `df2sd` (whole-frame copy, index lost, mixed or
+  nested columns can fail, a table left behind). A dict, list, tuple or
+  set opens as a key/type/size/value table with a breadcrumb, and a
+  double-click goes a level deeper. Drill-down is limited to built-in
+  containers and pandas/NumPy objects, since reaching into a user's own
+  object can run its code. An open request during a run is refused, as
+  ADR-0012 refuses any second submission today; queueing it belongs to
+  14e.
+- **Probe P9** (Sean's approval; a throwaway `SAS Studio compute context`
+  session, deleted, read back `404`): after a Run File-style step
+  (`proc python restart infile=`), a separate job saw its globals and read
+  a dict's children, a value three levels deep, and a 100,000-row
+  DataFrame's dtypes and first 200 rows (`to_json(orient="split")`) into a
+  working-directory file. Python time 1.5–2.6 ms; job 0.50–0.57 s; reading
+  the file by session → `getFiles` → `getDirectoryMembers` → `getFile`
+  1.1–1.2 s. Nothing was left in the namespace.
+- **Probe P10** (same approval, a second throwaway session): one 200-row
+  page of a 1,000,000 × 20 DataFrame (169 MB) per job, sort or filter
+  recomputed each time: 1.7–2.1 s a page, of which sorting adds 0.2–0.3 s
+  and `getFile` alone is about 0.4 s. It also found pandas 3 (Finding
+  14.13).
+- **Findings to write in 14c-ii's PR**, per `CLAUDE.md` (a finding goes in
+  with the code relying on it): P9 and P10 above. The full tables are held
+  in this clone's git-ignored `test/scratch/phase-14-findings-pending.md`,
+  reconciled at the Phase 14 housekeeping checkpoint.
+- **Carried in:** the `notebookLabel` comment and a test for that branch,
+  from PR #260's review (above).
 
 ---
 

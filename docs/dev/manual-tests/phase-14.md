@@ -175,7 +175,7 @@ See `docs/phases/phase-14.md`'s 14c entry and [The Variables view](../../variabl
 
 ### Items
 
-- [ ] **14.6** **Run File fills the view.** Open `variables_demo.py` and run
+- [x] **14.6** **Run File fills the view.** Open `variables_demo.py` and run
       **Python on Viya: Run File**.
 
   **Expect**, as soon as the run ends and with no click:
@@ -197,14 +197,14 @@ See `docs/phases/phase-14.md`'s 14c entry and [The Variables view](../../variabl
   - The run's output shows only what the program printed: no lines from
     the helper.
 
-- [ ] **14.7** **Run File replaces the list.** Edit `variables_demo.py`:
+- [x] **14.7** **Run File replaces the list.** Edit `variables_demo.py`:
       delete the `answer = 41` line, save, and run **Run File** again.
 
   **Expect:** while it runs, the view says *Running… showing the variables
   from the previous run.* and still lists `answer`. When it ends, `answer`
   is gone (Run File starts a fresh interpreter). Undo the edit afterwards.
 
-- [ ] **14.8** **A notebook has its own list, and it accumulates.** Open
+- [x] **14.8** **A notebook has its own list, and it accumulates.** Open
       `variables_demo.ipynb`, pick the **Python on Viya** kernel, and run
       the first cell, then the second.
 
@@ -214,7 +214,7 @@ See `docs/phases/phase-14.md`'s 14c entry and [The Variables view](../../variabl
   to **Run File** and shows 14.6's list. Click back into the notebook: its
   list is back.
 
-- [ ] **14.9** **A cancelled cell leaves the list marked stale.** In the
+- [x] **14.9** **A cancelled cell leaves the list marked stale.** In the
       notebook, run the third cell (it sleeps 20 s) and stop it with the
       cell's **Interrupt** button after a few seconds.
 
@@ -224,7 +224,7 @@ See `docs/phases/phase-14.md`'s 14c entry and [The Variables view](../../variabl
   still lists them. Wait 20 s, run the second cell again: the note goes
   away.
 
-- [ ] **14.10** **Past the size limit, the rest are counted, and the run
+- [x] **14.10** **Past the size limit, the rest are counted, and the run
       still succeeds.** Open `many_variables.py` and run **Run File**.
 
   **Expect:** the run reports success (not a failure, and no `SYSCC=1012`
@@ -232,14 +232,14 @@ See `docs/phases/phase-14.md`'s 14c entry and [The Variables view](../../variabl
   hundred, and says *N more variables are not shown: the list is limited
   in size.* with N filling the gap to 600.
 
-- [ ] **14.11** **A failing program still updates the list.** Add a last
+- [x] **14.11** **A failing program still updates the list.** Add a last
       line `1 / 0` to `variables_demo.py` and run **Run File**.
 
   **Expect:** the run fails with `ZeroDivisionError` as usual, and the view
   still shows 14.6's names (they were all assigned before the error). Undo
   the edit afterwards.
 
-- [ ] **14.12** **Reset Python State empties Run File's list.** After 14.6,
+- [x] **14.12** **Reset Python State empties Run File's list.** After 14.6,
       run **Python on Viya: Reset Python State** with `variables_demo.py`
       open.
 

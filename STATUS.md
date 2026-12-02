@@ -241,7 +241,8 @@ probes, Findings 14.1–14.10) merged as
 `ca91519`) cleared the 30 dev-tree advisories main had built up. Requirement (Sean): the Variables view and the
 SAS Libraries tree refresh themselves when a user runs code. **14c (the
 Variables view) is done on `feat/14c-variables-view`**, snapshot through a
-byte-capped macro variable (Findings 14.11–14.12). **Next: 14d** (the
+byte-capped macro variable (Findings 14.11–14.12); manual items 14.6–14.12
+pass. **Next: 14d** (the
 libraries tree refreshed after every run). **14e's concurrency decision is Sean's**
 (background runs through Job Execution, a utility session, or SAS/CONNECT
 helpers, which are blocked here — Finding 14.6); 14b–14d do not wait on

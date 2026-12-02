@@ -269,7 +269,8 @@ Python against the review's cases, since the unit tier does no I/O.
 
 `npm run verify` green (2,393 unit; coverage 96.79/96.44/96.63/96.79);
 integration tier green (680 passing); `npm run check:docs` green. Manual
-items 14.6–14.12 (`docs/dev/manual-tests/phase-14.md`) added.
+items 14.6–14.12 (`docs/dev/manual-tests/phase-14.md`) pass (Sean,
+2026-12-02).
 
 ---
 

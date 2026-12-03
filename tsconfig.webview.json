@@ -41,6 +41,7 @@
     "src/run/resultPanelDom.ts",
     "src/run/resultPanelModel.ts",
     "src/data/dataViewerModel.ts",
+    "src/variables/webviewMessages.ts",
     "src/backend/dataFrameGrid.ts",
     "src/notebook/dataFrameGridModel.ts"
   ],

@@ -78,17 +78,18 @@ const USER_SYSCC_NAME = "PYVIYA_VARSUSERCC";
 export const VARIABLES_SYSCC_NAME = "PYVIYA_VARSCC";
 
 /**
- * The helper. Python source lines, as uploaded.
+ * The definitions both helpers share, indented to sit inside a function:
+ * the descriptor readers, `short` and `describe`. `describe(name, value)`
+ * gives one entry of {@link VariableEntry}'s shape. The inspect helper
+ * (`./variableInspect.ts`) lists a container's children with it, so a row
+ * reads the same in the sidebar and in a container's tab.
  *
  * `short` renders a bounded `repr` of a built-in value: an `int` longer than
  * 128 bits is not rendered (Python 3.12 refuses `repr` past 4,300 digits),
  * and a container stops at the room left, or at two levels deep. Anything
  * that is not a built-in is shown as `<TypeName>`.
  */
-export const VARIABLES_SOURCE: readonly string[] = [
-  `def ${HELPER_FUNCTION_NAME}():`,
-  "    import json, types",
-  `    hidden = {"SAS", "sas2py", "sys", "${HELPER_FUNCTION_NAME}"}`,
+export const DESCRIBE_SOURCE: readonly string[] = [
   '    name_of = type.__dict__["__name__"].__get__',
   '    qualname_of = type.__dict__["__qualname__"].__get__',
   '    module_of = type.__dict__["__module__"].__get__',
@@ -138,15 +139,8 @@ export const VARIABLES_SOURCE: readonly string[] = [
   '                body += ","',
   "            return opening + body + closing",
   '        return "<" + text(name_of(kind)) + ">"',
-  "    entries = []",
-  "    for name, value in list(globals().items()):",
-  "        if type(name) is not str or name in hidden:",
-  "            continue",
-  '        if name.startswith("__") and name.endswith("__"):',
-  "            continue",
+  "    def describe(name, value):",
   "        kind = type(value)",
-  "        if one_of(types.ModuleType, mro_of(kind)):",
-  "            continue",
   "        module = text(module_of(kind))",
   '        entry = {"name": name, "type": text(qualname_of(kind)), "module": module}',
   "        try:",
@@ -167,7 +161,24 @@ export const VARIABLES_SOURCE: readonly string[] = [
   "            entry.update(extra)",
   "        except Exception:",
   "            pass",
-  "        entries.append(entry)",
+  "        return entry",
+];
+
+/** The helper. Python source lines, as uploaded. */
+export const VARIABLES_SOURCE: readonly string[] = [
+  `def ${HELPER_FUNCTION_NAME}():`,
+  "    import json, types",
+  `    hidden = {"SAS", "sas2py", "sys", "${HELPER_FUNCTION_NAME}"}`,
+  ...DESCRIBE_SOURCE,
+  "    entries = []",
+  "    for name, value in list(globals().items()):",
+  "        if type(name) is not str or name in hidden:",
+  "            continue",
+  '        if name.startswith("__") and name.endswith("__"):',
+  "            continue",
+  "        if one_of(types.ModuleType, mro_of(type(value))):",
+  "            continue",
+  "        entries.append(describe(name, value))",
   '    entries.sort(key=lambda entry: entry["name"])',
   "    kept = []",
   "    used = 64",
@@ -252,14 +263,17 @@ export function parseVariablesSnapshot(
   if (!isCount(omitted) || !Array.isArray(variables)) return undefined;
   const entries: VariableEntry[] = [];
   for (const item of variables as readonly unknown[]) {
-    const entry = toEntry(item);
+    const entry = toVariableEntry(item);
     if (entry === undefined) return undefined;
     entries.push(entry);
   }
   return { variables: entries, omitted };
 }
 
-function toEntry(item: unknown): VariableEntry | undefined {
+/** One entry as the helpers write it, checked field by field, or
+ * `undefined` if any field is not what it should be. The inspect helper's
+ * children are checked by it too (`./variableInspect.ts`). */
+export function toVariableEntry(item: unknown): VariableEntry | undefined {
   if (!isRecord(item)) return undefined;
   const { name, type, module, length, shape, bytes, dtype, value } = item;
   if (

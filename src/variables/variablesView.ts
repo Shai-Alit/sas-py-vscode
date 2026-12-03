@@ -2,48 +2,119 @@
 // SPDX-License-Identifier: Apache-2.0
 
 /**
- * The Variables view (14c): the Python globals the last run left, for the
- * surface the active editor belongs to.
+ * The Variables view: the Python globals the last run left, for the surface
+ * the active editor belongs to, as a sortable table (14c; a webview since
+ * 14c-ii, ADR-0050). A double-click opens a variable: a container in a tab of
+ * its own (`./containerPanel.ts`), a frame in the data viewer
+ * (`./frameSource.ts`).
  *
  * A thin shell. State changes and everything shown are decided in
- * `./model.ts`; this file turns them into a `TreeView` and follows the active
- * editor. A notebook editor selects that notebook's surface; a Python text
- * editor selects Run File's. Anything else (an output panel, a settings
- * page) leaves the view where it was, so clicking away does not empty it.
+ * `./model.ts` and `./webviewModel.ts`; this file turns them into messages
+ * for the webview and follows the active editor. A notebook editor selects
+ * that notebook's surface; a Python text editor selects Run File's. Anything
+ * else (an output panel, a settings page) leaves the view where it was, so
+ * clicking away does not empty it.
+ *
+ * Not a `TreeView`: a tree row has no columns, and VS Code gives a tree item
+ * no double-click (microsoft/vscode#27823).
  */
 
 import * as vscode from "vscode";
 
-import { type VariableEntry } from "../backend/variablesSnapshot";
+import { type VariableEntry, type VariablePath } from "../backend/backend";
+import { ContainerPanels, type ContainerWebviewPanel } from "./containerPanel";
+import { FrameTableSource } from "./frameSource";
+import { gridText } from "./messages";
 import {
   ended,
   noteFor,
-  rowFor,
+  openKind,
   RUN_FILE_SURFACE,
   started,
   type SurfaceState,
+  type VariableInspector,
   type VariablesSink,
   type ViewNote,
 } from "./model";
+import { variablesHtml, type VariablesWebviewPort } from "./webviewHtml";
+import { globalRows, type ShowMessage, toWebviewMessage } from "./webviewModel";
+import { type DataViewerPanelManager } from "../data/dataViewerPanel";
 
 export const VARIABLES_VIEW_ID = "pythonOnViya.variablesView";
 
-/** The tree provider and the {@link VariablesSink} the run paths report to. */
+/** The parts of a `vscode.WebviewView` the view uses, so a test can stand
+ * in for one: the real view id is registered by the extension under test. */
+export interface VariablesWebviewView {
+  readonly webview: VariablesWebviewPort & {
+    options: vscode.WebviewOptions;
+    html: string;
+    postMessage(message: unknown): Thenable<boolean>;
+    onDidReceiveMessage(
+      listener: (message: unknown) => void,
+    ): vscode.Disposable;
+  };
+  description?: string | undefined;
+  onDidDispose(listener: () => void): vscode.Disposable;
+}
+
+/** The webview view provider and the {@link VariablesSink} the run paths
+ * report to. */
 export class VariablesView
-  implements
-    vscode.TreeDataProvider<VariableEntry>,
-    VariablesSink,
-    vscode.Disposable
+  implements vscode.WebviewViewProvider, VariablesSink, vscode.Disposable
 {
-  private readonly changed = new vscode.EventEmitter<undefined>();
-  readonly onDidChangeTreeData = this.changed.event;
   private readonly surfaces = new Map<string, SurfaceState>();
   private surface: string = RUN_FILE_SURFACE;
-  private view: vscode.TreeView<VariableEntry> | undefined;
+  private view: VariablesWebviewView | undefined;
+  private ready = false;
+  private viewSubscriptions: vscode.Disposable[] = [];
+  private readonly namespaceChanged = new vscode.EventEmitter<
+    string | undefined
+  >();
+  /** Fires a surface whose namespace may have changed, or `undefined` for
+   * every surface's: a run ended, or the view forgot it. */
+  readonly onDidChangeNamespace = this.namespaceChanged.event;
 
-  attach(view: vscode.TreeView<VariableEntry>): void {
+  constructor(
+    private readonly extensionUri: vscode.Uri,
+    private readonly onOpen: (surface: string, entry: VariableEntry) => void,
+  ) {}
+
+  resolveWebviewView(view: vscode.WebviewView): void {
+    this.attach(view);
+  }
+
+  attach(view: VariablesWebviewView): void {
+    for (const subscription of this.viewSubscriptions) subscription.dispose();
     this.view = view;
+    this.ready = false;
+    view.webview.options = {
+      enableScripts: true,
+      localResourceRoots: [
+        vscode.Uri.joinPath(this.extensionUri, "dist", "webview"),
+      ],
+    };
+    view.webview.html = variablesHtml(
+      view.webview,
+      this.extensionUri,
+      "sidebar",
+    );
+    this.viewSubscriptions = [
+      view.webview.onDidReceiveMessage((message) => {
+        this.receive(message);
+      }),
+      view.onDidDispose(() => {
+        if (this.view === view) {
+          this.view = undefined;
+          this.ready = false;
+        }
+      }),
+    ];
     this.render();
+  }
+
+  /** The backend of `surface`'s last run, if one has ended. */
+  inspectorFor(surface: string): VariableInspector | undefined {
+    return this.surfaces.get(surface)?.inspector;
   }
 
   runStarted(surface: string): void {
@@ -54,8 +125,13 @@ export class VariablesView
   runEnded(
     surface: string,
     snapshot: Parameters<VariablesSink["runEnded"]>[1],
+    inspector?: VariableInspector,
   ): void {
-    this.surfaces.set(surface, ended(this.surfaces.get(surface), snapshot));
+    this.surfaces.set(
+      surface,
+      ended(this.surfaces.get(surface), snapshot, inspector),
+    );
+    this.namespaceChanged.fire(surface);
     if (surface === this.surface) this.render();
   }
 
@@ -70,46 +146,64 @@ export class VariablesView
    * reachable from the view again. */
   forget(surface: string): void {
     this.surfaces.delete(surface);
+    this.namespaceChanged.fire(surface);
     if (surface === this.surface) this.render();
   }
 
   forgetAll(): void {
     this.surfaces.clear();
+    this.namespaceChanged.fire(undefined);
     this.render();
   }
 
-  getTreeItem(entry: VariableEntry): vscode.TreeItem {
-    const row = rowFor(entry);
-    const item = new vscode.TreeItem(row.label);
-    item.description = row.description;
-    item.tooltip = row.tooltip;
-    // Rows have no children yet: expanding one is a later slice's job.
-    item.collapsibleState = vscode.TreeItemCollapsibleState.None;
-    item.id = `${this.surface}\u0000${entry.name}`;
-    return item;
+  /** What the webview is sent for the surface shown now. */
+  message(): ShowMessage {
+    const state = this.surfaces.get(this.surface);
+    const note = noteFor(state);
+    return {
+      type: "show",
+      text: gridText(),
+      rows: globalRows(state?.snapshot?.variables ?? []),
+      note: messageFor(note),
+      problem: note.kind === "stale" || note.kind === "unread",
+    };
   }
 
-  getChildren(entry?: VariableEntry): VariableEntry[] {
-    if (entry !== undefined) return [];
-    return [...(this.surfaces.get(this.surface)?.snapshot?.variables ?? [])];
+  /** The view's title suffix: Run File, or the notebook's file name. */
+  description(): string {
+    return this.surface === RUN_FILE_SURFACE
+      ? vscode.l10n.t("Run File")
+      : notebookLabel(this.surface);
   }
 
   dispose(): void {
-    this.changed.dispose();
+    for (const subscription of this.viewSubscriptions) subscription.dispose();
+    this.viewSubscriptions = [];
+    this.namespaceChanged.dispose();
+  }
+
+  private receive(raw: unknown): void {
+    const message = toWebviewMessage(raw);
+    if (message === undefined) return;
+    if (message.type === "ready") {
+      this.ready = true;
+      this.render();
+      return;
+    }
+    if (message.type !== "open") return;
+    const entry = this.surfaces
+      .get(this.surface)
+      ?.snapshot?.variables.find((each) => each.name === message.id);
+    if (entry !== undefined && openKind(entry) !== undefined) {
+      this.onOpen(this.surface, entry);
+    }
   }
 
   private render(): void {
-    if (this.view !== undefined) {
-      const message = messageFor(noteFor(this.surfaces.get(this.surface)));
-      // `message` takes `undefined` to clear itself, but its declared type
-      // is `string`; an empty string clears it the same way.
-      this.view.message = message ?? "";
-      this.view.description =
-        this.surface === RUN_FILE_SURFACE
-          ? vscode.l10n.t("Run File")
-          : notebookLabel(this.surface);
-    }
-    this.changed.fire(undefined);
+    const view = this.view;
+    if (view === undefined) return;
+    view.description = this.description();
+    if (this.ready) void view.webview.postMessage(this.message());
   }
 }
 
@@ -145,7 +239,11 @@ function messageFor(note: ViewNote): string | undefined {
   }
 }
 
-function notebookLabel(surface: string): string {
+/** A notebook surface's file name. A surface key is the notebook's URI as
+ * `Uri.toString()` wrote it, but `Uri.parse` can still throw on a malformed
+ * one; the raw key then stands in for the name rather than failing the
+ * view's whole render over a title. */
+export function notebookLabel(surface: string): string {
   try {
     const path = vscode.Uri.parse(surface).path;
     const name = path.slice(path.lastIndexOf("/") + 1);
@@ -174,18 +272,78 @@ export function activeSurface(
   return undefined;
 }
 
+/** What {@link registerVariablesView} needs besides the context. */
+export interface VariablesViewDeps {
+  readonly dataViewerPanels: DataViewerPanelManager;
+  readonly log: vscode.LogOutputChannel;
+  /** Stands in for the container tabs' panels, in a test. */
+  readonly createContainerPanel?:
+    ((title: string) => ContainerWebviewPanel) | undefined;
+}
+
+/** Opens what a double-click asked for, unless the surface's session is
+ * busy: then it says so, and opens nothing. */
+export function variableOpener(
+  view: Pick<VariablesView, "inspectorFor">,
+  containers: Pick<ContainerPanels, "open">,
+  openFrame: (surface: string, path: VariablePath, title: string) => void,
+): (surface: string, entry: VariableEntry) => void {
+  return (surface, entry) => {
+    if (view.inspectorFor(surface)?.busy === true) {
+      void vscode.window.showInformationMessage(
+        vscode.l10n.t(
+          "A run is in progress. Open {0} again when it has finished.",
+          entry.name,
+        ),
+      );
+      return;
+    }
+    const path: VariablePath = { name: entry.name, steps: [] };
+    switch (openKind(entry)) {
+      case "children":
+        void containers.open(surface, path);
+        return;
+      case "frame":
+        openFrame(surface, path, entry.name);
+        return;
+      case undefined:
+        return;
+    }
+  };
+}
+
 /** Registers the Variables view and returns the sink the run paths report
  * to. Every disposable goes on `context.subscriptions`. */
 export function registerVariablesView(
   context: vscode.ExtensionContext,
+  deps: VariablesViewDeps,
 ): VariablesSink {
-  const provider = new VariablesView();
-  const view = vscode.window.createTreeView(VARIABLES_VIEW_ID, {
-    treeDataProvider: provider,
+  // The view needs its opener and the opener needs the view; a double-click
+  // reaches this callback only after registration has finished.
+  const view = new VariablesView(context.extensionUri, (surface, entry) => {
+    opener(surface, entry);
   });
-  provider.attach(view);
+  const openFrame = (
+    surface: string,
+    path: VariablePath,
+    title: string,
+  ): void => {
+    void deps.dataViewerPanels.open(
+      new FrameTableSource(surface, path, title, () =>
+        view.inspectorFor(surface),
+      ),
+    );
+  };
+  const containers = new ContainerPanels(context.extensionUri, {
+    inspectorFor: (surface) => view.inspectorFor(surface),
+    openFrame,
+    createPanel: deps.createContainerPanel,
+    log: deps.log,
+  });
+  const opener = variableOpener(view, containers, openFrame);
+
   const follow = (): void => {
-    provider.show(
+    view.show(
       activeSurface(
         vscode.window.activeNotebookEditor,
         vscode.window.activeTextEditor,
@@ -194,13 +352,17 @@ export function registerVariablesView(
   };
   follow();
   context.subscriptions.push(
-    provider,
     view,
+    containers,
+    vscode.window.registerWebviewViewProvider(VARIABLES_VIEW_ID, view),
+    view.onDidChangeNamespace((surface) => {
+      containers.markStale(surface);
+    }),
     vscode.window.onDidChangeActiveNotebookEditor(follow),
     vscode.window.onDidChangeActiveTextEditor(follow),
     vscode.workspace.onDidCloseNotebookDocument((notebook) => {
-      provider.forget(notebook.uri.toString());
+      view.forget(notebook.uri.toString());
     }),
   );
-  return provider;
+  return view;
 }

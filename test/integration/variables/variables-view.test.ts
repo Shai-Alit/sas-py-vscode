@@ -5,204 +5,382 @@ import assert from "node:assert/strict";
 
 import * as vscode from "vscode";
 
+import {
+  type VariableEntry,
+  type VariablePath,
+} from "../../../src/backend/backend";
 import { type VariablesSnapshot } from "../../../src/backend/variablesSnapshot";
-import { RUN_FILE_SURFACE } from "../../../src/variables/model";
+import {
+  RUN_FILE_SURFACE,
+  type VariableInspector,
+} from "../../../src/variables/model";
 import {
   activeSurface,
+  notebookLabel,
   VARIABLES_VIEW_ID,
+  variableOpener,
   VariablesView,
+  type VariablesWebviewView,
 } from "../../../src/variables/variablesView";
+import { type ShowMessage } from "../../../src/variables/webviewModel";
 import { extensionId } from "../../helpers/manifest";
 
-const DF = {
+const DF: VariableEntry = {
   name: "df",
   type: "DataFrame",
   module: "pandas.core.frame",
   shape: [3, 2],
   bytes: 2048,
 };
-const X = { name: "x", type: "int", module: "builtins", value: "41" };
-const SNAPSHOT: VariablesSnapshot = { variables: [DF, X], omitted: 0 };
+const X: VariableEntry = {
+  name: "x",
+  type: "int",
+  module: "builtins",
+  value: "41",
+};
+const D: VariableEntry = {
+  name: "d",
+  type: "dict",
+  module: "builtins",
+  length: 1,
+  value: "{'a': 1}",
+};
+const SNAPSHOT: VariablesSnapshot = { variables: [D, DF, X], omitted: 0 };
 const NOTEBOOK = "file:///work/analysis.ipynb";
 
-/** The parts of a `TreeView` the provider writes. The real view id is
- * registered by the extension under test, so a second `createTreeView` on it
- * is not an option here. */
-function fakeView(): { message: string; description: string | undefined } {
-  return { message: "", description: undefined };
+function inspector(busy = false): VariableInspector {
+  return {
+    busy,
+    inspect: () => Promise.reject(new Error("not called")),
+  };
 }
 
-function attached(): {
-  readonly provider: VariablesView;
-  readonly view: ReturnType<typeof fakeView>;
-  readonly fired: { count: number };
+/** A stand-in for the `WebviewView`: the real view id is registered by the
+ * extension under test. It records what the host posts and lets a test send
+ * what the webview would. */
+function fakeView(): {
+  readonly view: VariablesWebviewView;
+  readonly posted: ShowMessage[];
+  readonly send: (message: unknown) => void;
+  readonly last: () => ShowMessage;
 } {
-  const provider = new VariablesView();
-  const view = fakeView();
-  const fired = { count: 0 };
-  provider.onDidChangeTreeData(() => {
-    fired.count += 1;
-  });
-  provider.attach(view as unknown as vscode.TreeView<never>);
-  return { provider, view, fired };
+  const posted: ShowMessage[] = [];
+  let listener: ((message: unknown) => void) | undefined;
+  const view: VariablesWebviewView = {
+    description: undefined,
+    webview: {
+      options: {},
+      html: "",
+      cspSource: "vscode-webview-resource:",
+      asWebviewUri: (uri) => uri,
+      postMessage: (message) => {
+        posted.push(message as ShowMessage);
+        return Promise.resolve(true);
+      },
+      onDidReceiveMessage: (callback) => {
+        listener = callback;
+        return new vscode.Disposable(() => {
+          listener = undefined;
+        });
+      },
+    },
+    onDidDispose: () => new vscode.Disposable(() => undefined),
+  };
+  return {
+    view,
+    posted,
+    send: (message) => listener?.(message),
+    last: () => {
+      const message = posted.at(-1);
+      assert.ok(message, "nothing was posted");
+      return message;
+    },
+  };
 }
 
-describe("variables/variablesView (14c)", () => {
-  it("is contributed to the Python on Viya container", () => {
+function attached(
+  onOpen: (surface: string, entry: VariableEntry) => void = () => undefined,
+): {
+  readonly provider: VariablesView;
+} & ReturnType<typeof fakeView> {
+  const provider = new VariablesView(vscode.Uri.file("/extension"), onOpen);
+  const fake = fakeView();
+  provider.attach(fake.view);
+  fake.send({ type: "ready" });
+  return { provider, ...fake };
+}
+
+function names(message: ShowMessage): string[] {
+  return message.rows.map((row) => row.name);
+}
+
+describe("variables/variablesView (14c, a table since 14c-ii)", () => {
+  it("is contributed to the Python on Viya container as a webview view", () => {
     const manifest = vscode.extensions.getExtension(extensionId())
       ?.packageJSON as {
-      contributes: { views: Record<string, readonly { id: string }[]> };
+      contributes: {
+        views: Record<string, readonly { id: string; type?: string }[]>;
+      };
     };
-    assert.ok(
-      manifest.contributes.views.pythonOnViya?.some(
-        (view) => view.id === VARIABLES_VIEW_ID,
-      ),
+    const view = manifest.contributes.views.pythonOnViya?.find(
+      (each) => each.id === VARIABLES_VIEW_ID,
     );
+    assert.equal(view?.type, "webview");
   });
 
-  it("starts on Run File with an invitation to run something", () => {
+  it("loads the bundled script under a nonce-only CSP", () => {
     const { provider, view } = attached();
-    assert.deepEqual(provider.getChildren(), []);
-    assert.equal(view.description, "Run File");
-    assert.match(view.message, /Run a Python file or notebook cell/);
+    const html = view.webview.html;
+    assert.match(html, /script-src 'nonce-[0-9a-f-]+';/);
+    assert.doesNotMatch(html, /script-src[^;]*unsafe-inline/);
+    assert.match(html, /variables\.js/);
+    assert.equal(view.webview.options.enableScripts, true);
     provider.dispose();
   });
 
-  it("lists a delivered snapshot's names as rows, with no message", () => {
-    const { provider, view, fired } = attached();
+  it("posts nothing until the webview says it is ready, then the current state", () => {
+    const provider = new VariablesView(
+      vscode.Uri.file("/extension"),
+      () => undefined,
+    );
+    const fake = fakeView();
+    provider.attach(fake.view);
+    provider.runEnded(RUN_FILE_SURFACE, SNAPSHOT);
+    assert.equal(fake.posted.length, 0);
+    fake.send({ type: "ready" });
+    assert.deepEqual(names(fake.last()), ["d", "df", "x"]);
+    provider.dispose();
+  });
+
+  it("starts on Run File with an invitation to run something", () => {
+    const { provider, view, last } = attached();
+    assert.deepEqual(last().rows, []);
+    assert.equal(view.description, "Run File");
+    assert.match(last().note ?? "", /Run a Python file or notebook cell/);
+    assert.equal(last().problem, false);
+    provider.dispose();
+  });
+
+  it("lists a delivered snapshot's names as rows with four localised headers, and no note", () => {
+    const { provider, last } = attached();
     provider.runStarted(RUN_FILE_SURFACE);
-    assert.equal(view.message, "Running…");
+    assert.equal(last().note, "Running…");
     provider.runEnded(RUN_FILE_SURFACE, SNAPSHOT);
 
-    const children = provider.getChildren();
+    const message = last();
+    assert.deepEqual(names(message), ["d", "df", "x"]);
+    const frame = message.rows[1];
+    assert.equal(frame?.type, "DataFrame");
+    assert.equal(frame.size, "(3, 2)  2.0 KiB");
+    assert.equal(frame.opens, true);
+    assert.equal(message.rows[2]?.opens, false);
     assert.deepEqual(
-      children.map((entry) => entry.name),
-      ["df", "x"],
+      [
+        message.text.name,
+        message.text.type,
+        message.text.size,
+        message.text.value,
+      ],
+      ["Name", "Type", "Size", "Value"],
     );
-    assert.equal(provider.getChildren(children[0]).length, 0);
-    const item = provider.getTreeItem(children[0] ?? DF);
-    assert.equal(item.label, "df");
-    assert.equal(item.description, "DataFrame  (3, 2)  2.0 KiB");
-    assert.equal(item.collapsibleState, vscode.TreeItemCollapsibleState.None);
-    assert.equal(view.message, "");
-    assert.ok(fired.count >= 3);
+    assert.equal(message.note, undefined);
+    assert.equal(message.trail, undefined);
     provider.dispose();
   });
 
   it("keeps the previous snapshot during a run, and marks it stale when the run delivers none", () => {
-    const { provider, view } = attached();
+    const { provider, last } = attached();
     provider.runEnded(RUN_FILE_SURFACE, SNAPSHOT);
     provider.runStarted(RUN_FILE_SURFACE);
-    assert.match(view.message, /showing the variables from the previous run/);
-    assert.equal(provider.getChildren().length, 2);
+    assert.match(
+      last().note ?? "",
+      /showing the variables from the previous run/,
+    );
+    assert.equal(last().rows.length, 3);
     provider.runEnded(RUN_FILE_SURFACE, undefined);
     assert.match(
-      view.message,
+      last().note ?? "",
       /could not be read, so these are from an earlier run/,
     );
-    assert.equal(provider.getChildren().length, 2);
+    assert.equal(last().problem, true);
+    assert.equal(last().rows.length, 3);
     provider.dispose();
   });
 
-  it("says how many names were left out", () => {
-    const { provider, view } = attached();
+  it("says how many names were left out, in the singular for one", () => {
+    const { provider, last } = attached();
     provider.runEnded(RUN_FILE_SURFACE, { ...SNAPSHOT, omitted: 12 });
-    assert.match(view.message, /^12 more variables are not shown/);
-    provider.dispose();
-  });
-
-  it("uses the singular for one name left out", () => {
-    const { provider, view } = attached();
+    assert.match(last().note ?? "", /^12 more variables are not shown/);
     provider.runEnded(RUN_FILE_SURFACE, { ...SNAPSHOT, omitted: 1 });
     assert.equal(
-      view.message,
+      last().note,
       "1 more variable is not shown: the list is limited in size.",
     );
     provider.dispose();
   });
 
   it("says the list could not be read when a first run delivers none", () => {
-    const { provider, view } = attached();
+    const { provider, last } = attached();
     provider.runStarted(RUN_FILE_SURFACE);
     provider.runEnded(RUN_FILE_SURFACE, undefined);
-    assert.equal(view.message, "The last run's variables could not be read.");
-    assert.deepEqual(provider.getChildren(), []);
-    provider.dispose();
-  });
-
-  it("forgets every surface at once", () => {
-    const { provider, view } = attached();
-    provider.runEnded(RUN_FILE_SURFACE, SNAPSHOT);
-    provider.runEnded(NOTEBOOK, SNAPSHOT);
-    provider.forgetAll();
-    assert.deepEqual(provider.getChildren(), []);
-    assert.match(view.message, /Run a Python file or notebook cell/);
-    provider.show(NOTEBOOK);
-    assert.deepEqual(provider.getChildren(), []);
+    assert.equal(last().note, "The last run's variables could not be read.");
+    assert.deepEqual(last().rows, []);
     provider.dispose();
   });
 
   it("says so when a run left no names", () => {
-    const { provider, view } = attached();
+    const { provider, last } = attached();
     provider.runEnded(RUN_FILE_SURFACE, { variables: [], omitted: 0 });
-    assert.equal(view.message, "The last run left no variables.");
+    assert.equal(last().note, "The last run left no variables.");
     provider.dispose();
   });
 
-  it("keeps each surface's snapshot apart, and redraws only for the surface on screen", () => {
-    const { provider, view, fired } = attached();
+  it("forgets every surface at once, and their backends with them", () => {
+    const { provider, last } = attached();
+    provider.runEnded(RUN_FILE_SURFACE, SNAPSHOT, inspector());
+    provider.runEnded(NOTEBOOK, SNAPSHOT, inspector());
+    const changed: (string | undefined)[] = [];
+    provider.onDidChangeNamespace((surface) => changed.push(surface));
+    provider.forgetAll();
+    assert.deepEqual(last().rows, []);
+    assert.match(last().note ?? "", /Run a Python file or notebook cell/);
+    assert.equal(provider.inspectorFor(RUN_FILE_SURFACE), undefined);
+    assert.equal(provider.inspectorFor(NOTEBOOK), undefined);
+    assert.deepEqual(changed, [undefined]);
+    provider.show(NOTEBOOK);
+    assert.deepEqual(last().rows, []);
+    provider.dispose();
+  });
+
+  it("keeps each surface's snapshot apart, and posts only for the surface on screen", () => {
+    const { provider, view, posted, last } = attached();
     provider.runEnded(NOTEBOOK, SNAPSHOT);
-    assert.deepEqual(provider.getChildren(), [], "Run File is still on screen");
-    const before = fired.count;
+    assert.deepEqual(last().rows, [], "Run File is still on screen");
+    const before = posted.length;
     provider.runStarted(NOTEBOOK);
     assert.equal(
-      fired.count,
+      posted.length,
       before,
-      "a run on another surface does not redraw",
+      "a run on another surface posts nothing",
     );
 
     provider.show(NOTEBOOK);
     assert.equal(view.description, "analysis.ipynb");
-    assert.equal(provider.getChildren().length, 2);
-    const shown = fired.count;
+    assert.equal(last().rows.length, 3);
+    const shown = posted.length;
     provider.show(undefined);
     provider.show(NOTEBOOK);
-    assert.equal(fired.count, shown, "staying put does not redraw");
+    assert.equal(posted.length, shown, "staying put posts nothing");
 
     provider.show(RUN_FILE_SURFACE);
-    assert.deepEqual(provider.getChildren(), []);
+    assert.deepEqual(last().rows, []);
     provider.dispose();
   });
 
-  it("gives rows ids unique to their surface", () => {
+  it("tells listeners which surface's namespace changed", () => {
     const { provider } = attached();
-    provider.runEnded(RUN_FILE_SURFACE, SNAPSHOT);
-    const fileId = provider.getTreeItem(X).id;
-    provider.runEnded(NOTEBOOK, SNAPSHOT);
-    provider.show(NOTEBOOK);
-    const notebookId = provider.getTreeItem(X).id;
-    assert.notEqual(fileId, notebookId);
+    const changed: (string | undefined)[] = [];
+    provider.onDidChangeNamespace((surface) => changed.push(surface));
+    provider.runEnded(NOTEBOOK, undefined);
+    provider.forget(NOTEBOOK);
+    assert.deepEqual(changed, [NOTEBOOK, NOTEBOOK]);
     provider.dispose();
   });
 
   it("forgets a closed notebook's snapshot", () => {
-    const { provider, view } = attached();
+    const { provider, last } = attached();
     provider.runEnded(NOTEBOOK, SNAPSHOT);
     provider.show(NOTEBOOK);
     provider.forget(NOTEBOOK);
-    assert.deepEqual(provider.getChildren(), []);
-    assert.match(view.message, /Run a Python file or notebook cell/);
+    assert.deepEqual(last().rows, []);
+    assert.match(last().note ?? "", /Run a Python file or notebook cell/);
     provider.forget("file:///other.ipynb");
     provider.dispose();
   });
 
-  it("falls back to the raw key when a notebook surface cannot be parsed as a URI", () => {
-    const { provider, view } = attached();
-    provider.show("::not a uri::");
-    assert.ok(
-      typeof view.description === "string" && view.description.length > 0,
-    );
+  it("hands each run's backend out for its own surface", () => {
+    const { provider } = attached();
+    const first = inspector();
+    provider.runEnded(RUN_FILE_SURFACE, SNAPSHOT, first);
+    assert.equal(provider.inspectorFor(RUN_FILE_SURFACE), first);
+    assert.equal(provider.inspectorFor(NOTEBOOK), undefined);
     provider.dispose();
+  });
+
+  it("opens a row that opens, on the surface on screen, and ignores the rest", () => {
+    const opened: [string, string][] = [];
+    const { provider, send } = attached((surface, entry) =>
+      opened.push([surface, entry.name]),
+    );
+    provider.runEnded(NOTEBOOK, SNAPSHOT);
+    provider.show(NOTEBOOK);
+    send({ type: "open", id: "df" });
+    send({ type: "open", id: "d" });
+    send({ type: "open", id: "x" });
+    send({ type: "open", id: "missing" });
+    send({ type: "open" });
+    send({ type: "trail", depth: 0 });
+    assert.deepEqual(opened, [
+      [NOTEBOOK, "df"],
+      [NOTEBOOK, "d"],
+    ]);
+    provider.dispose();
+  });
+
+  describe("notebookLabel", () => {
+    it("names a notebook surface by its file, and falls back to the raw key", () => {
+      assert.equal(notebookLabel(NOTEBOOK), "analysis.ipynb");
+      assert.equal(notebookLabel("file:///"), "file:///");
+      assert.ok(notebookLabel("::not a uri::").length > 0);
+    });
+  });
+
+  describe("variableOpener", () => {
+    function opener(busy: boolean | undefined): {
+      readonly containers: [string, VariablePath][];
+      readonly frames: [string, VariablePath, string][];
+      readonly open: (surface: string, entry: VariableEntry) => void;
+    } {
+      const containers: [string, VariablePath][] = [];
+      const frames: [string, VariablePath, string][] = [];
+      const open = variableOpener(
+        {
+          inspectorFor: () =>
+            busy === undefined ? undefined : inspector(busy),
+        },
+        {
+          open: (surface, path) => {
+            containers.push([surface, path]);
+            return Promise.resolve();
+          },
+        },
+        (surface, path, title) => frames.push([surface, path, title]),
+      );
+      return { containers, frames, open };
+    }
+
+    it("opens a container in a tab and a frame in the data viewer, from the global itself", () => {
+      const { containers, frames, open } = opener(false);
+      open(NOTEBOOK, D);
+      open(NOTEBOOK, DF);
+      open(NOTEBOOK, X);
+      assert.deepEqual(containers, [[NOTEBOOK, { name: "d", steps: [] }]]);
+      assert.deepEqual(frames, [[NOTEBOOK, { name: "df", steps: [] }, "df"]]);
+    });
+
+    it("opens nothing while the surface's session is running", () => {
+      const { containers, frames, open } = opener(true);
+      open(NOTEBOOK, D);
+      open(NOTEBOOK, DF);
+      assert.deepEqual(containers, []);
+      assert.deepEqual(frames, []);
+    });
+
+    it("still opens when no backend is known, so the tab can say why", () => {
+      const { containers, open } = opener(undefined);
+      open(NOTEBOOK, D);
+      assert.equal(containers.length, 1);
+    });
   });
 
   describe("activeSurface", () => {

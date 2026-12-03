@@ -204,6 +204,8 @@ import {
   type ExecutionBackend,
   type ExecutionHandle,
   type ExecutionOutcome,
+  type InspectRequest,
+  type InspectResult,
   type Program,
   type PythonDiagnostic,
   type RichOutput,
@@ -223,6 +225,16 @@ import {
   RUNNER_FUNCTION_NAME,
 } from "./cellRunner";
 import { DATAFRAME_GRID_MIME } from "./dataFrameGrid";
+import {
+  encodeInspectRequest,
+  INSPECT_BYTES,
+  INSPECT_FILEREF_NAME,
+  INSPECT_REQUEST_FILEREF_NAME,
+  INSPECT_RESULT_FILE_NAME,
+  INSPECT_STEP,
+  INSPECT_SYSCC_NAME,
+  parseInspectResult,
+} from "./variableInspect";
 import {
   isVariablesBoundary,
   parseVariablesSnapshot,
@@ -338,6 +350,12 @@ const FLUSH_STEP_LABEL = "the cell's figure flush";
 
 /** How the Variables view's step is named in a logged failure (14c). */
 const VARIABLES_STEP_LABEL = "the Variables view's snapshot";
+
+/** How an inspection is named in a failure (14c-ii). */
+const INSPECT_CONTEXT = "inspecting a variable";
+
+/** The most log lines an inspection keeps, for its failure report. */
+const MAX_INSPECT_LOG_LINES = 200;
 
 /**
  * The statements between the snippet's step and the user's (ADR-0041).
@@ -786,6 +804,9 @@ export class ProcPythonBackend implements ExecutionBackend {
    * same reasoning as {@link resetController}: a probe is not an `execute()`
    * run and produces no `ExecutionHandle` for a caller to cancel by id. */
   private probeController: AbortController | undefined;
+  /** {@link inspect}'s own abort, so {@link close} can stop it too, for the
+   * same reason as {@link probeController}. */
+  private inspectController: AbortController | undefined;
   /** What {@link capabilities} reports for `runtime`. Starts `"unprobed"` and
    * only ever changes inside {@link probeRuntime}, on success — a probe that
    * *fails* leaves whatever was here untouched, so a successful probe followed
@@ -820,6 +841,13 @@ export class ProcPythonBackend implements ExecutionBackend {
    * connection (14c). A failed upload leaves it `false`, so the next run
    * tries again. */
   private variablesHelperUploaded = false;
+  /** Set once the inspect helper is in its fileref for this connection
+   * (14c-ii). A failed upload leaves it `false`, so the next inspection tries
+   * again. */
+  private inspectHelperUploaded = false;
+  /** The request fileref, once assigned or found on this connection, so each
+   * later inspection only rewrites it. */
+  private inspectRequestFileref: Fileref | undefined;
   /** Whether the next job must seed the snippet even without a restart: a
    * session this connect created, whose interpreter has not run it yet.
    * Cleared once a job that ran the snippet has settled. */
@@ -1263,6 +1291,204 @@ export class ProcPythonBackend implements ExecutionBackend {
   }
 
   /**
+   * One inspection (14c-ii, ADR-0050), the shape {@link probeRuntime} has: the
+   * busy guard, a job of fixed statements, then a file read back from the
+   * working directory and deleted.
+   *
+   * The helper's answer must echo the request's id, so a file an earlier
+   * inspection left behind is never read as this one's. A helper that fails
+   * outright (`SYSCC` not `0`) is a bug in it, not an answer about the value:
+   * its log goes to {@link onBackgroundFailure} and the result is
+   * `backend-failed`.
+   */
+  async inspect(
+    request: InspectRequest,
+    signal?: AbortSignal,
+  ): Promise<BackendResult<InspectResult>> {
+    if (!this.connected) {
+      return fail({ code: "not-connected" }, INSPECT_CONTEXT);
+    }
+    if (this.busy) {
+      return fail(
+        {
+          code: "busy",
+          running: this.active?.id ?? "a run in another window",
+        },
+        INSPECT_CONTEXT,
+      );
+    }
+    if (signal?.aborted === true) {
+      return fail({ code: "cancelled" }, INSPECT_CONTEXT);
+    }
+    if (!this.guard.startSubmission()) {
+      return fail(
+        { code: "busy", running: "a run in another window" },
+        INSPECT_CONTEXT,
+      );
+    }
+
+    const controller = new AbortController();
+    this.inspectController = controller;
+    const stop = (): void => {
+      controller.abort();
+    };
+    signal?.addEventListener("abort", stop);
+    // An abort (the caller's, or `close`) also tells the job to stop, as
+    // `cancel` does for a run, so the guard is not released while the
+    // session is still busy with it.
+    let stream: LogStream | undefined;
+    let stopping: Promise<unknown> | undefined;
+    controller.signal.addEventListener("abort", () => {
+      stopping ??= stream?.cancel();
+    });
+
+    try {
+      if (!this.inspectHelperUploaded) {
+        const uploaded = await this.uploadFixedFileref(
+          INSPECT_FILEREF_NAME,
+          INSPECT_BYTES,
+          controller.signal,
+          INSPECT_CONTEXT,
+        );
+        if (!uploaded.ok) return uploaded;
+        this.inspectHelperUploaded = true;
+      }
+
+      if (this.inspectRequestFileref === undefined) {
+        const assigned = await this.assignFixedFileref(
+          INSPECT_REQUEST_FILEREF_NAME,
+          controller.signal,
+          INSPECT_CONTEXT,
+        );
+        if (!assigned.ok) return assigned;
+        this.inspectRequestFileref = assigned.value;
+      }
+      const id = crypto.randomUUID();
+      const written = await writeFilerefContent(
+        this.client,
+        this.inspectRequestFileref,
+        encodeInspectRequest(request, id),
+        { signal: controller.signal },
+      );
+      if (!written.ok) {
+        // Assigned or found again next time, in case the session lost it.
+        this.inspectRequestFileref = undefined;
+        return this.translate(written, INSPECT_CONTEXT, true);
+      }
+
+      const job = await createJob(
+        this.client,
+        this.session,
+        [...SYNTAX_CHECK_RECOVERY, ...INSPECT_STEP],
+        { signal: controller.signal },
+      );
+      if (!job.ok) return this.translate(job, INSPECT_CONTEXT, false);
+
+      stream = streamJobLog(this.client, job.value, {
+        signal: controller.signal,
+      });
+      if (controller.signal.aborted) stopping ??= stream.cancel();
+      const lines: string[] = [];
+      for await (const event of stream.events) {
+        if (event.kind === "line" && lines.length < MAX_INSPECT_LOG_LINES) {
+          lines.push(event.line.line);
+        }
+      }
+      const ended = await stream.done;
+      if (!ended.ok) return this.translate(ended, INSPECT_CONTEXT, false);
+      if (ended.value.outcome === "cancelled" || this.isCurrentRunAborted()) {
+        return fail({ code: "cancelled" }, INSPECT_CONTEXT);
+      }
+
+      const helperFailed = await this.readStepResult(
+        controller.signal,
+        INSPECT_SYSCC_NAME,
+        "the variable inspection",
+        lines,
+      );
+      if (this.isCurrentRunAborted()) {
+        return fail({ code: "cancelled" }, INSPECT_CONTEXT);
+      }
+      if (helperFailed !== undefined) {
+        // Uploaded and assigned again next time, in case the user's code
+        // cleared the filerefs.
+        this.inspectHelperUploaded = false;
+        this.inspectRequestFileref = undefined;
+        return fail(
+          { code: "backend-failed", detail: helperFailed },
+          INSPECT_CONTEXT,
+        );
+      }
+
+      const files = await listSessionFiles(this.client, this.session, {
+        signal: controller.signal,
+      });
+      if (!files.ok) return this.translate(files, INSPECT_CONTEXT, false);
+      const file = files.value.find(
+        (each) => each.name === INSPECT_RESULT_FILE_NAME,
+      );
+      if (file === undefined) {
+        return fail(
+          {
+            code: "backend-failed",
+            detail: `the inspection finished but left no "${INSPECT_RESULT_FILE_NAME}" file`,
+          },
+          INSPECT_CONTEXT,
+        );
+      }
+      if (exceedsCaptureCap(file)) {
+        return fail(
+          {
+            code: "backend-failed",
+            detail: `the inspection's answer is larger than the ${String(MAX_CAPTURE_BYTES)}-byte limit`,
+          },
+          INSPECT_CONTEXT,
+        );
+      }
+      const content = await readFileContent(this.client, file, {
+        signal: controller.signal,
+        maxBytes: MAX_CAPTURE_BYTES,
+      });
+      if (!content.ok) return this.translate(content, INSPECT_CONTEXT, false);
+
+      // Best-effort, like the environment probe's: the next inspection
+      // overwrites the file, and its id tells the two answers apart.
+      const deleted = await deleteSessionFile(this.client, file, {
+        signal: controller.signal,
+      });
+      if (this.isCurrentRunAborted()) {
+        return fail({ code: "cancelled" }, INSPECT_CONTEXT);
+      }
+      if (!deleted.ok) {
+        this.onBackgroundFailure?.(
+          `could not delete the inspection's file "${INSPECT_RESULT_FILE_NAME}": ${deleted.reason}`,
+        );
+      }
+
+      const result = parseInspectResult(
+        new TextDecoder().decode(content.value),
+        id,
+      );
+      if (result === undefined) {
+        return fail(
+          {
+            code: "backend-failed",
+            detail:
+              "the inspection's answer was not in the expected form, or answered another request",
+          },
+          INSPECT_CONTEXT,
+        );
+      }
+      return { ok: true, value: result };
+    } finally {
+      signal?.removeEventListener("abort", stop);
+      if (stopping !== undefined) await stopping;
+      this.inspectController = undefined;
+      this.guard.endSubmission();
+    }
+  }
+
+  /**
    * Cancels whatever is in flight, then disconnects.
    *
    * ADR-0015 gives `close` no result to return, but a caller closing the
@@ -1296,6 +1522,7 @@ export class ProcPythonBackend implements ExecutionBackend {
     // Same reasoning, for `probeRuntime()`: no `ExecutionHandle`, no entry in
     // `this.active`, still in-flight work `close()` must stop.
     this.probeController?.abort();
+    this.inspectController?.abort();
     this.connected = false;
   }
 
@@ -1906,36 +2133,47 @@ export class ProcPythonBackend implements ExecutionBackend {
     signal: AbortSignal,
     context: string,
   ): Promise<BackendResult<void>> {
-    let fileref: Fileref;
+    const fileref = await this.assignFixedFileref(name, signal, context);
+    if (!fileref.ok) return fileref;
+    const written = await writeFilerefContent(
+      this.client,
+      fileref.value,
+      bytes,
+      { signal },
+    );
+    if (!written.ok) return this.translate(written, context, true);
+    return { ok: true, value: undefined };
+  }
+
+  /** The fileref `name`: assigned now, or found where a reattached session
+   * already holds it. {@link uploadFixedFileref}'s first half; an inspection
+   * keeps what it returns, so each later request is only a write. */
+  private async assignFixedFileref(
+    name: string,
+    signal: AbortSignal,
+    context: string,
+  ): Promise<BackendResult<Fileref>> {
     const created = await createFileref(this.client, this.session, name, {
       signal,
     });
-    if (created.ok) {
-      fileref = created.value;
-    } else if (isFilerefAlreadyAssigned(created)) {
-      const found = await findFileref(this.client, this.session, name, {
-        signal,
-      });
-      if (!found.ok) return this.translate(found, context, true);
-      if (found.value === undefined) {
-        return fail(
-          {
-            code: "transfer-failed",
-            detail: `the session reported the fileref "${name}" as already assigned, but its fileref list does not hold it`,
-          },
-          context,
-        );
-      }
-      fileref = found.value;
-    } else {
+    if (created.ok) return created;
+    if (!isFilerefAlreadyAssigned(created)) {
       return this.translate(created, context, true);
     }
-
-    const written = await writeFilerefContent(this.client, fileref, bytes, {
+    const found = await findFileref(this.client, this.session, name, {
       signal,
     });
-    if (!written.ok) return this.translate(written, context, true);
-    return { ok: true, value: undefined };
+    if (!found.ok) return this.translate(found, context, true);
+    if (found.value === undefined) {
+      return fail(
+        {
+          code: "transfer-failed",
+          detail: `the session reported the fileref "${name}" as already assigned, but its fileref list does not hold it`,
+        },
+        context,
+      );
+    }
+    return { ok: true, value: found.value };
   }
 
   /**
@@ -2115,7 +2353,8 @@ export class ProcPythonBackend implements ExecutionBackend {
     return (
       (this.active?.controller.signal.aborted ?? false) ||
       (this.resetController?.signal.aborted ?? false) ||
-      (this.probeController?.signal.aborted ?? false)
+      (this.probeController?.signal.aborted ?? false) ||
+      (this.inspectController?.signal.aborted ?? false)
     );
   }
 

@@ -246,3 +246,94 @@ See `docs/phases/phase-14.md`'s 14c entry and [The Variables view](../../variabl
   **Expect:** when the reset finishes, the view's list is empty and it
   says *Run a Python file or notebook cell on SAS Viya to see the
   variables it leaves.* Switch to the notebook: its list is still there.
+
+## 14c-ii — opening a variable
+
+See `docs/phases/phase-14.md`'s 14c-ii entries,
+[ADR-0050](../../adr/0050-variables-open-through-an-inspect-job.md) and
+[The Variables view](../../variables.md#opening-a-variable).
+
+### One-time setup
+
+1. Build a `.vsix` from this branch, install it and **Reload Window**, as
+   for 14c.
+2. **File → Open Folder** on
+   `docs/dev/manual-tests/fixtures/phase-14/14c-ii`, and connect. The
+   profile's Python needs `numpy` and `pandas`.
+3. Open `inspect_demo.py` and run **Python on Viya: Run File**. The run
+   takes a few seconds (it builds a 300,000-row frame). `Loud`'s methods
+   each sleep ten seconds, so any pause of about ten seconds in the items
+   below means the extension called one: report it.
+4. Keep **View → Output → Python on Viya** open.
+
+### Items
+
+- x ] **14.13** **The sidebar is a table.** **Expect:** the Variables view
+      shows Name, Type, Size and Value columns. Clicking a heading sorts by
+      it, and clicking again reverses it. Sorting by Size puts `cube`
+      before `big`. Hovering `settings` shows its full type and
+      *Double-click to open*; hovering `loud` does not offer to open.
+
+- [x] **14.14** **A dict opens in a tab, and goes deeper.** Double-click
+      `settings`.
+
+  **Expect:** within a couple of seconds an editor tab titled `settings`
+  lists `'name'`, `'sizes'`, `'nested'`, `7`, `(1, 2)` and `'object'`.
+  `'object'` reads type `Loud` with no value, with no ten-second pause.
+  Double-click `'nested'`, then `'deep'`: the tab's title and breadcrumb
+  read `settings › 'nested' › 'deep'`, and it lists `'deeper'`. Double-click
+  `'deeper'`: three items, the last a `tuple`. Click `settings` in the
+  breadcrumb: back to the top level. Double-click `settings` in the sidebar
+  again: the same tab comes forward, not a second one.
+
+- [x] **14.15** **A long list is cut at 1,000.** Double-click `many`.
+      **Expect:** a tab listing `[0]` … `[999]`, with the note *500 more
+      items are not shown: only the first 1000 are listed.*
+
+- [x] **14.16** **A DataFrame opens in the data viewer.** Double-click
+      `people`.
+
+  **Expect:** a data viewer tab with columns `rid`, `age`, `name`,
+  `joined`, `score` and `thing`, each heading with its dtype in brackets,
+  and four rows. `r2`'s `joined` and `score` are empty; `r3`'s `score` reads
+  `inf`; `thing` reads `<Loud>`, `1`, `text` and `2024-01-02`, with no
+  ten-second pause. The filter box's placeholder mentions a pandas query
+  expression.
+  - Sort by `age`, then descending: `Cy`, `Ana`, then the two 27s.
+  - Sort by `rid` descending: `r4` first.
+  - Type `age > 30` in the filter and press Enter: `Ana` and `Cy` only.
+    Then `age >`: an error from pandas, and no rows. Clear the filter.
+  - Sort by `thing`: a message that pandas could not sort by this column,
+    with no ten-second pause.
+
+    STF - 12/3/2026 - sorting takes 5-6 seconds which is unacceptably long. so does the query.
+
+- [x] **14.17** **Paging a large frame.** Double-click `big`.
+      **Expect:** 300,000 rows. Drag the scrollbar to the end: the last row
+      is `n` = 299999 within a few seconds. Sort `half` descending:
+      149999.5 first. Filter `n % 100000 == 0`: three rows.
+
+      STF - 12/3/2026 - took 10-15 seconds for the scroll to the end to show.
+
+- [x] **14.18** **The other frame kinds, and what does not open.**
+      **Expect:** `series` opens with `rid` and `age`; `matrix` opens with
+      an index column and four columns of 0–11. Double-click `holder`, then
+      its `'inner'` row: the data viewer opens on the same four rows as
+      14.16. Double-clicking `cube` or `loud` does nothing.
+
+- [x] **14.19** **Refused during a run.** Leave the `settings` tab open.
+      Open `slow_run.py` and run **Run File** (it sleeps 20 s); while it
+      runs, double-click `settings` in the sidebar.
+
+  **Expect:** an information message, *A run is in progress. Open settings
+  again when it has finished.*, and nothing opens. When the run ends, the
+  sidebar no longer lists `settings`, and the `settings` tab shows a
+  **Refresh** button. Click it: the tab says *This variable no longer
+  exists. A later run may have removed or changed it.*
+
+- [x] **14.20** **A notebook's variables open in its own session.** Open
+      `../14c/variables_demo.ipynb`, pick the **Python on Viya** kernel,
+      run its first two cells, and double-click `items` in the sidebar.
+      **Expect:** a tab listing the notebook's `items`. Switch to
+      `inspect_demo.py`, run **Run File** again, and double-click
+      `settings`: it opens from Run File's session, not the notebook's.

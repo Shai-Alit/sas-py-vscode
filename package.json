@@ -384,6 +384,7 @@
           "contextualTitle": "%views.commandsView.name%"
         },
         {
+          "type": "webview",
           "id": "pythonOnViya.variablesView",
           "name": "%views.variablesView.name%",
           "contextualTitle": "%views.variablesView.name%"

@@ -108,6 +108,26 @@ const dataViewerContext = await esbuild.context({
   plugins: [problemMatcherPlugin],
 });
 
+// The Variables table's bundle (14c-ii, ADR-0050), shared by the sidebar's
+// webview view and a container's tab. Same browser target and JSX transform
+// as the data viewer's, whose ag-grid it reuses; its stylesheet comes out as
+// `dist/webview/variables.css` beside it.
+const variablesContext = await esbuild.context({
+  entryPoints: ["src/webview/variablesEntry.tsx"],
+  bundle: true,
+  outfile: "dist/webview/variables.js",
+
+  format: "iife",
+  platform: "browser",
+  target: "es2022",
+  jsx: "automatic",
+
+  sourcemap: production ? false : "linked",
+  minify: production,
+  logLevel: "warning",
+  plugins: [problemMatcherPlugin],
+});
+
 // The DataFrame grid's notebook renderer (13g, ADR-0048) — a fourth context.
 // VS Code imports a `notebookRenderer` entrypoint as an ES module and calls
 // its exported `activate`, so this one is `esm`, not `iife`. Like the two
@@ -127,7 +147,13 @@ const rendererContext = await esbuild.context({
   plugins: [problemMatcherPlugin],
 });
 
-const contexts = [context, webviewContext, dataViewerContext, rendererContext];
+const contexts = [
+  context,
+  webviewContext,
+  dataViewerContext,
+  variablesContext,
+  rendererContext,
+];
 if (watch) {
   for (const each of contexts) await each.watch();
 } else {

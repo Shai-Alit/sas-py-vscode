@@ -647,6 +647,12 @@ export const createRecordedProcPythonBackend: BackendFactory = (
       return real.probeRuntime();
     },
 
+    // 14c-ii: delegated for the same reason as `probeRuntime` above;
+    // `proc-python-backend.test.ts` drives it with its own client.
+    inspect(request, signal) {
+      return real.inspect(request, signal);
+    },
+
     async close(): Promise<void> {
       await real.close();
       connected = false;

@@ -600,7 +600,7 @@ export function createRunCommandHandlers(
       // 14c: once started, the view always hears the end, even from a run
       // that threw, so it never stays marked as running.
       if (variablesStarted) {
-        deps.variables?.runEnded(RUN_FILE_SURFACE, variables);
+        deps.variables?.runEnded(RUN_FILE_SURFACE, variables, backend);
       }
       currentRun = undefined;
       syncRunningContext(false);

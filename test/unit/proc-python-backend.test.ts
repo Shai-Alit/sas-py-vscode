@@ -38,6 +38,13 @@ import {
   VARIABLES_FILEREF_NAME,
   VARIABLES_STEP,
 } from "../../src/backend/variablesSnapshot";
+import {
+  INSPECT_BYTES,
+  INSPECT_FILEREF_NAME,
+  INSPECT_REQUEST_FILEREF_NAME,
+  INSPECT_RESULT_FILE_NAME,
+  INSPECT_STEP,
+} from "../../src/backend/variableInspect";
 import { ODS_BODY_FILE_NAME } from "../../src/backend/richOutput";
 import { type BackendResult } from "../../src/backend/problems";
 import {
@@ -330,6 +337,12 @@ interface RouterOptions {
   heldFilerefs?: readonly string[];
   /** Overrides the `assign` reply for the named filerefs only. */
   assignReplyFor?: Readonly<Record<string, Reply>>;
+  /** The value of the macro variable the inspect step saves its `SYSCC`
+   * in (14c-ii). Absent means the filter matches nothing. */
+  inspectSyscc?: string;
+  /** Builds the inspect helper's answer file from the last request
+   * uploaded, so it can echo that request's id (14c-ii). */
+  inspectAnswer?: (request: Record<string, unknown>) => unknown;
 }
 
 /** Where the router keeps a fixed fileref the session already holds,
@@ -389,6 +402,7 @@ function router(opts: RouterOptions): {
   let syserrortextCalls = 0;
   let directoryMemberCalls = 0;
   let getFileCalls = 0;
+  let lastUpload: Uint8Array | undefined;
   const deletedNames: string[] = [];
 
   const requests: ComputeRequest[] = [];
@@ -507,6 +521,7 @@ function router(opts: RouterOptions): {
           return ok({ id: filerefName }, { etag: '"v1"' });
         case "upload":
           if (opts.uploadReply !== undefined) return opts.uploadReply;
+          lastUpload = request.rawBody;
           return ok(undefined, { status: 201 });
         case "execute":
           executeCalls += 1;
@@ -627,6 +642,11 @@ function router(opts: RouterOptions): {
               ? ok({ count: 0, items: [] })
               : ok({ count: 1, items: [{ name, value: opts.variablesValue }] });
           }
+          if (name === "PYVIYA_INSPCC") {
+            return opts.inspectSyscc === undefined
+              ? ok({ count: 0, items: [] })
+              : ok({ count: 1, items: [{ name, value: opts.inspectSyscc }] });
+          }
           if (name === "PYVIYA_FLUSHCC") {
             if (opts.flushSysccReply !== undefined) {
               return opts.flushSysccReply;
@@ -679,6 +699,20 @@ function router(opts: RouterOptions): {
           const name = fileNameFromHref(request.link.href);
           if (opts.fileContentReply?.[name] !== undefined) {
             return opts.fileContentReply[name];
+          }
+          if (
+            name === INSPECT_RESULT_FILE_NAME &&
+            opts.inspectAnswer !== undefined &&
+            lastUpload !== undefined
+          ) {
+            const sent = JSON.parse(
+              new TextDecoder().decode(lastUpload),
+            ) as Record<string, unknown>;
+            return ok(null, {
+              rawBody: new TextEncoder().encode(
+                JSON.stringify(opts.inspectAnswer(sent)),
+              ),
+            });
           }
           return ok(null, {
             rawBody: opts.fileContent?.[name] ?? new Uint8Array(),
@@ -5176,5 +5210,334 @@ describe("ProcPythonBackend: a run captures its variables for the Variables view
 
     assert.ok(!settled.ok);
     assert.equal(settled.problem.code, "backend-gone");
+  });
+});
+
+describe("ProcPythonBackend: inspecting a variable (14c-ii)", () => {
+  const REQUEST = {
+    kind: "children",
+    path: { name: "d", steps: [1] },
+  } as const;
+  const LISTED = [{ name: INSPECT_RESULT_FILE_NAME, size: 200 }];
+
+  /** The helper's answer to whatever request was uploaded last. */
+  function children(sent: Record<string, unknown>): unknown {
+    return {
+      format: 1,
+      id: sent.id,
+      kind: "children",
+      trail: ["d", "'b'"],
+      type: "list",
+      entries: [{ name: "[0]", type: "int", module: "builtins", value: "1" }],
+      omitted: 0,
+    };
+  }
+
+  function backendWith(
+    client: ComputeClient,
+    background: string[] = [],
+    submission = guard(),
+    computeSession = session(),
+  ): ProcPythonBackend {
+    return new ProcPythonBackend(
+      client,
+      computeSession,
+      dialect(),
+      submission,
+      (reason) => background.push(reason),
+    );
+  }
+
+  /** Whether any request so far was the inspection's own. */
+  function inspected(requests: readonly ComputeRequest[]): boolean {
+    return requests.some(
+      (request) =>
+        (request.link.rel === "assign" &&
+          [INSPECT_FILEREF_NAME, INSPECT_REQUEST_FILEREF_NAME].includes(
+            (request.body as { name: string }).name,
+          )) ||
+        (request.link.rel === "execute" &&
+          (request.body as { code: string[] }).code.includes(
+            INSPECT_STEP[0] ?? "",
+          )),
+    );
+  }
+
+  function uploads(requests: readonly ComputeRequest[]): string[] {
+    return requests
+      .filter((request) => request.link.rel === "upload")
+      .map((request) => new TextDecoder().decode(request.rawBody));
+  }
+
+  it("refuses before connect()", async () => {
+    const { client } = router({ syscc: "0" });
+    const result = await backendWith(client).inspect(REQUEST);
+    assert.ok(!result.ok);
+    assert.equal(result.problem.code, "not-connected");
+  });
+
+  it("refuses while a run is in flight, naming it, and sends nothing", async () => {
+    const { client, requests } = router({
+      syscc: "0",
+      logGate: deferred<Reply>().promise,
+    });
+    const backend = backendWith(client);
+    await backend.connect();
+    const running = accept(
+      await backend.execute(fakeProgram(), { freshNamespace: false }),
+    );
+
+    const result = await backend.inspect(REQUEST);
+    assert.ok(!result.ok);
+    assert.equal(result.problem.code, "busy");
+    assert.equal(result.problem.running, running.id);
+    await flush();
+    assert.equal(inspected(requests), false);
+  });
+
+  it("refuses when another window holds the session", async () => {
+    const { client, requests } = router({ syscc: "0" });
+    const backend = backendWith(client, [], racingGuard());
+    await backend.connect();
+    const result = await backend.inspect(REQUEST);
+    assert.ok(!result.ok);
+    assert.equal(result.problem.code, "busy");
+    assert.equal(requests.length, 0);
+  });
+
+  it("does nothing for a request already cancelled", async () => {
+    const { client, requests } = router({ syscc: "0" });
+    const backend = backendWith(client);
+    await backend.connect();
+    const controller = new AbortController();
+    controller.abort();
+    const result = await backend.inspect(REQUEST, controller.signal);
+    assert.ok(!result.ok);
+    assert.equal(result.problem.code, "cancelled");
+    assert.equal(requests.length, 0);
+  });
+
+  it("uploads the helper once and each request, runs the step, reads and deletes the answer", async () => {
+    const submission = guard();
+    const { client, requests, deletedNames } = router({
+      syscc: "0",
+      inspectSyscc: "0",
+      filesBefore: LISTED,
+      inspectAnswer: children,
+    });
+    const backend = backendWith(client, [], submission);
+    await backend.connect();
+
+    const first = await backend.inspect(REQUEST);
+    const second = await backend.inspect({
+      kind: "frame",
+      path: { name: "df", steps: [] },
+    });
+
+    assert.ok(first.ok);
+    assert.deepEqual(first.value, {
+      kind: "children",
+      trail: ["d", "'b'"],
+      type: "list",
+      entries: [{ name: "[0]", type: "int", module: "builtins", value: "1" }],
+      omitted: 0,
+    });
+    assert.ok(second.ok);
+
+    const assigned = requests
+      .filter((request) => request.link.rel === "assign")
+      .map((request) => (request.body as { name: string }).name);
+    assert.deepEqual(assigned, [
+      INSPECT_FILEREF_NAME,
+      INSPECT_REQUEST_FILEREF_NAME,
+    ]);
+    const sent = uploads(requests);
+    assert.equal(sent.length, 3);
+    assert.equal(sent[0], new TextDecoder().decode(INSPECT_BYTES));
+    const request = JSON.parse(sent[1] ?? "") as Record<string, unknown>;
+    assert.deepEqual(
+      { kind: request.kind, path: request.path },
+      { kind: REQUEST.kind, path: REQUEST.path },
+    );
+    assert.equal(typeof request.id, "string");
+    assert.notEqual(
+      (JSON.parse(sent[2] ?? "") as { id: unknown }).id,
+      request.id,
+    );
+
+    assert.deepEqual(jobCodes(requests), [
+      [...SYNTAX_CHECK_RECOVERY, ...INSPECT_STEP],
+      [...SYNTAX_CHECK_RECOVERY, ...INSPECT_STEP],
+    ]);
+    assert.deepEqual(deletedNames, [
+      INSPECT_RESULT_FILE_NAME,
+      INSPECT_RESULT_FILE_NAME,
+    ]);
+    assert.deepEqual(submission.calls, ["start", "end", "start", "end"]);
+    assert.equal(backend.busy, false);
+  });
+
+  it("finds the request fileref a reattached session already holds", async () => {
+    const { client, requests } = router({
+      syscc: "0",
+      inspectSyscc: "0",
+      filesBefore: LISTED,
+      inspectAnswer: children,
+      heldFilerefs: [INSPECT_FILEREF_NAME, INSPECT_REQUEST_FILEREF_NAME],
+    });
+    const backend = backendWith(client, [], guard(), sessionWithFilerefList());
+    await backend.connect();
+    const result = await backend.inspect(REQUEST);
+    assert.ok(result.ok, result.ok ? "" : result.reason);
+    assert.equal(uploads(requests).length, 2);
+  });
+
+  it("refuses an answer to another request, which an earlier inspection may have left", async () => {
+    const { client } = router({
+      syscc: "0",
+      inspectSyscc: "0",
+      filesBefore: LISTED,
+      inspectAnswer: (sent) => ({ ...(children(sent) as object), id: "old" }),
+    });
+    const backend = backendWith(client);
+    await backend.connect();
+    const result = await backend.inspect(REQUEST);
+    assert.ok(!result.ok);
+    assert.equal(result.problem.code, "backend-failed");
+    assert.match(result.reason, /answered another request/);
+  });
+
+  it("reports a helper that failed, with its log, and reads no answer", async () => {
+    const background: string[] = [];
+    const { client, requests } = router({
+      syscc: "0",
+      inspectSyscc: "1012",
+      logLines: [line("NameError: boom")],
+      filesBefore: LISTED,
+      inspectAnswer: children,
+    });
+    const backend = backendWith(client, background);
+    await backend.connect();
+    const result = await backend.inspect(REQUEST);
+    assert.ok(!result.ok);
+    assert.equal(result.problem.code, "backend-failed");
+    assert.ok(
+      background.some((entry) => entry.includes("NameError: boom")),
+      background.join("\n"),
+    );
+    assert.ok(!requests.some((request) => request.link.rel === "getFile"));
+
+    // The user's code may have cleared the filerefs: the next inspection
+    // sends the helper again.
+    await backend.inspect(REQUEST);
+    const helper = new TextDecoder().decode(INSPECT_BYTES);
+    assert.equal(uploads(requests).filter((body) => body === helper).length, 2);
+  });
+
+  it("reports an inspection that left no answer", async () => {
+    const { client } = router({ syscc: "0", inspectSyscc: "0" });
+    const backend = backendWith(client);
+    await backend.connect();
+    const result = await backend.inspect(REQUEST);
+    assert.ok(!result.ok);
+    assert.equal(result.problem.code, "backend-failed");
+    assert.match(result.reason, /left no "pyviya_inspect\.json" file/);
+  });
+
+  it("reports an answer past the size limit without fetching it", async () => {
+    const { client, requests } = router({
+      syscc: "0",
+      inspectSyscc: "0",
+      filesBefore: [{ name: INSPECT_RESULT_FILE_NAME, size: 11 * 1024 ** 2 }],
+      inspectAnswer: children,
+    });
+    const backend = backendWith(client);
+    await backend.connect();
+    const result = await backend.inspect(REQUEST);
+    assert.ok(!result.ok);
+    assert.match(result.reason, /larger than/);
+    assert.ok(!requests.some((request) => request.link.rel === "getFile"));
+  });
+
+  it("logs a failed delete but still returns the answer", async () => {
+    const background: string[] = [];
+    const { client } = router({
+      syscc: "0",
+      inspectSyscc: "0",
+      filesBefore: LISTED,
+      inspectAnswer: children,
+      deleteFails: [INSPECT_RESULT_FILE_NAME],
+    });
+    const backend = backendWith(client, background);
+    await backend.connect();
+    const result = await backend.inspect(REQUEST);
+    assert.ok(result.ok);
+    assert.ok(
+      background.some((entry) =>
+        entry.includes(`could not delete the inspection's file`),
+      ),
+    );
+  });
+
+  it("assigns the request fileref again after a write to it fails", async () => {
+    const { client, requests } = router({
+      syscc: "0",
+      inspectSyscc: "0",
+      filesBefore: LISTED,
+      inspectAnswer: children,
+    });
+    let failNextWrite = false;
+    const flaky: ComputeClient = {
+      send: (request) => {
+        if (request.link.rel === "upload" && failNextWrite) {
+          failNextWrite = false;
+          return Promise.resolve(
+            rejected("compute-rejected", "500 Internal Server Error"),
+          );
+        }
+        return client.send(request);
+      },
+    };
+    const backend = backendWith(flaky);
+    await backend.connect();
+    assert.ok((await backend.inspect(REQUEST)).ok);
+    failNextWrite = true;
+    assert.ok(!(await backend.inspect(REQUEST)).ok);
+    assert.ok((await backend.inspect(REQUEST)).ok);
+    const assignedRequestFileref = requests.filter(
+      (request) =>
+        request.link.rel === "assign" &&
+        (request.body as { name: string }).name ===
+          INSPECT_REQUEST_FILEREF_NAME,
+    );
+    assert.equal(assignedRequestFileref.length, 2);
+  });
+
+  it("stops when the caller's signal aborts mid-job, and tells the job to stop", async () => {
+    const gate = deferred<Reply>();
+    const { client, requests } = router({
+      syscc: "0",
+      inspectSyscc: "0",
+      logGate: gate.promise,
+      filesBefore: LISTED,
+      inspectAnswer: children,
+    });
+    const backend = backendWith(client);
+    await backend.connect();
+    const controller = new AbortController();
+    const pending = backend.inspect(REQUEST, controller.signal);
+    await flush();
+    controller.abort();
+    gate.resolve(
+      ok(
+        { count: 0, items: [] },
+        { contentType: "application/vnd.sas.collection+json" },
+      ),
+    );
+    const result = await pending;
+    assert.ok(!result.ok);
+    assert.equal(result.problem.code, "cancelled");
+    assert.ok(requests.some((request) => request.link.rel === "cancel"));
+    assert.equal(backend.busy, false);
   });
 });

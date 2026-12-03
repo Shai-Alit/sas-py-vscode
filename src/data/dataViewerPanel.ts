@@ -232,9 +232,9 @@ class OpenTablePanel implements vscode.Disposable {
       type: "init",
       columns: toWireColumns(columns.value),
       rowCount: opened.value.rowCount,
-      filterPlaceholder: vscode.l10n.t(
-        "Filter rows (SAS WHERE clause) — press Enter to apply",
-      ),
+      filterPlaceholder:
+        this.source.filterPlaceholder ??
+        vscode.l10n.t("Filter rows (SAS WHERE clause) — press Enter to apply"),
       // Overwritten by `openingMessageFor` on every actual send — a table
       // has no active sort or filter the moment it is first opened, so `[]`/
       // `""` is already correct here, but the real values this field must

@@ -8,14 +8,23 @@ import {
   ended,
   formatBytes,
   noteFor,
+  openKind,
   rowFor,
   started,
+  type VariableInspector,
 } from "../../src/variables/model";
 
 const SNAPSHOT: VariablesSnapshot = {
   variables: [{ name: "x", type: "int", module: "builtins", value: "41" }],
   omitted: 0,
 };
+/** Never called here: the model only carries it. */
+function inspector(): VariableInspector {
+  return {
+    busy: false,
+    inspect: () => Promise.reject(new Error("not called")),
+  };
+}
 const LATER: VariablesSnapshot = {
   variables: [
     { name: "y", type: "str", module: "builtins", length: 2, value: "'hi'" },
@@ -65,6 +74,17 @@ describe("variables/model", () => {
       assert.deepEqual(noteFor(state), { kind: "unread" });
     });
 
+    it("keeps the backend of the last run that ended, even one that delivered no snapshot", () => {
+      const first = inspector();
+      const second = inspector();
+      const state = ended(undefined, SNAPSHOT, first);
+      assert.equal(state.inspector, first);
+      assert.equal(started(state).inspector, first);
+      assert.equal(ended(started(state), undefined).inspector, first);
+      assert.equal(ended(started(state), undefined, second).inspector, second);
+      assert.equal(ended(state, LATER, second).inspector, second);
+    });
+
     it("notes names that did not fit, and an empty namespace", () => {
       assert.deepEqual(noteFor(ended(undefined, { ...SNAPSHOT, omitted: 7 })), {
         kind: "omitted",
@@ -81,41 +101,45 @@ describe("variables/model", () => {
   });
 
   describe("rowFor", () => {
-    it("shows a built-in scalar's type and value", () => {
+    it("shows a built-in scalar's type and value, with no size", () => {
       assert.deepEqual(
         rowFor({ name: "x", type: "int", module: "builtins", value: "41" }),
         {
-          label: "x",
-          description: "int  41",
+          name: "x",
+          type: "int",
+          size: "",
+          sizeKey: 0,
+          value: "41",
           tooltip: "x: int\n41",
+          opens: undefined,
         },
       );
     });
 
     it("shows a container's length, but not a string's, whose value already shows it", () => {
-      assert.equal(
-        rowFor({
-          name: "l",
-          type: "list",
-          module: "builtins",
-          length: 3,
-          value: "[1, 2, 3]",
-        }).description,
-        "list  len 3  [1, 2, 3]",
-      );
-      assert.equal(
-        rowFor({
-          name: "s",
-          type: "str",
-          module: "builtins",
-          length: 2,
-          value: "'hi'",
-        }).description,
-        "str  'hi'",
-      );
+      const list = rowFor({
+        name: "l",
+        type: "list",
+        module: "builtins",
+        length: 3,
+        value: "[1, 2, 3]",
+      });
+      assert.equal(list.size, "len 3");
+      assert.equal(list.sizeKey, 3);
+      assert.equal(list.opens, "children");
+      const text = rowFor({
+        name: "s",
+        type: "str",
+        module: "builtins",
+        length: 2,
+        value: "'hi'",
+      });
+      assert.equal(text.size, "");
+      assert.equal(text.sizeKey, 2);
+      assert.equal(text.opens, undefined);
     });
 
-    it("shows an array's dtype, shape and size, and its module in the tooltip", () => {
+    it("shows an array's dtype, shape and size, sorts it by bytes, and names its module in the tooltip", () => {
       const row = rowFor({
         name: "a",
         type: "ndarray",
@@ -124,33 +148,94 @@ describe("variables/model", () => {
         bytes: 8_000_000,
         dtype: "float64",
       });
-      assert.equal(row.description, "ndarray[float64]  (2000, 500)  7.6 MiB");
+      assert.equal(row.type, "ndarray[float64]");
+      assert.equal(row.size, "(2000, 500)  7.6 MiB");
+      assert.equal(row.sizeKey, 8_000_000);
+      assert.equal(row.opens, "frame");
       assert.equal(
         row.tooltip,
         "a: numpy.ndarray\nshape (2000, 500)\ndtype float64\n7.6 MiB",
       );
     });
 
-    it("writes a one-dimensional shape as a Python one-tuple, and omits a size it was not given", () => {
-      assert.equal(
-        rowFor({
-          name: "s",
-          type: "Series",
-          module: "pandas.core.series",
-          shape: [5],
-        }).description,
-        "Series  (5,)",
-      );
+    it("writes a one-dimensional shape as a Python one-tuple, and sorts a size it was not given by item count", () => {
+      const row = rowFor({
+        name: "s",
+        type: "Series",
+        module: "pandas.core.series",
+        shape: [5],
+      });
+      assert.equal(row.size, "(5,)");
+      assert.equal(row.sizeKey, 5);
     });
 
     it("shows only the type for anything else", () => {
       assert.deepEqual(
         rowFor({ name: "obj", type: "Thing", module: "__main__" }),
         {
-          label: "obj",
-          description: "Thing",
+          name: "obj",
+          type: "Thing",
+          size: "",
+          sizeKey: 0,
+          value: "",
           tooltip: "obj: __main__.Thing",
+          opens: undefined,
         },
+      );
+    });
+  });
+
+  describe("openKind", () => {
+    it("opens a non-empty built-in container's children", () => {
+      for (const type of ["list", "tuple", "dict", "set", "frozenset"]) {
+        assert.equal(
+          openKind({ name: "c", type, module: "builtins", length: 2 }),
+          "children",
+          type,
+        );
+      }
+      assert.equal(
+        openKind({ name: "c", type: "dict", module: "builtins", length: 0 }),
+        undefined,
+      );
+    });
+
+    it("opens a DataFrame or Series under either pandas module name (Finding 14.13)", () => {
+      for (const module of [
+        "pandas",
+        "pandas.core.frame",
+        "pandas.core.series",
+      ]) {
+        for (const type of ["DataFrame", "Series"]) {
+          assert.equal(openKind({ name: "f", type, module }), "frame");
+        }
+      }
+      assert.equal(
+        openKind({ name: "f", type: "DataFrame", module: "pandasish" }),
+        undefined,
+      );
+    });
+
+    it("opens a one- or two-dimensional array, and nothing deeper", () => {
+      const array = (shape: number[]) =>
+        openKind({ name: "a", type: "ndarray", module: "numpy", shape });
+      assert.equal(array([3]), "frame");
+      assert.equal(array([3, 4]), "frame");
+      assert.equal(array([3, 4, 5]), undefined);
+      assert.equal(
+        openKind({ name: "a", type: "ndarray", module: "numpy" }),
+        undefined,
+      );
+    });
+
+    it("never opens a user's own type, even one named like a container", () => {
+      assert.equal(
+        openKind({ name: "d", type: "dict", module: "__main__", length: 3 }),
+        undefined,
+      );
+      assert.equal(
+        openKind({ name: "o", type: "Thing", module: "__main__" }),
+        undefined,
       );
     });
   });

@@ -467,6 +467,25 @@ export interface ExecutionBackend {
   reset(): Promise<BackendResult<void>>;
 
   /**
+   * Looks inside one value the last run left in the interpreter (14c-ii,
+   * ADR-0050): a container's children, a DataFrame's columns, or one page of
+   * its rows.
+   *
+   * Subject to the same serial contract as {@link execute}: fails with `busy`
+   * while a run, a reset or another inspection is in flight, and does nothing
+   * else. Never runs the user's code, except the `query` a
+   * {@link InspectRowsRequest} carries, which the user typed. A value that is
+   * gone, has changed shape, or is not what the request expected resolves as
+   * an {@link InspectFailure} value, not a failed result: the session
+   * answered, and the answer is about the value. `signal` stops it, and
+   * the job on the server with it, as {@link close} does.
+   */
+  inspect(
+    request: InspectRequest,
+    signal?: AbortSignal,
+  ): Promise<BackendResult<InspectResult>>;
+
+  /**
    * Releases whatever the backend holds. Idempotent.
    *
    * Returns no result on purpose: a failure to close is not actionable by a
@@ -494,6 +513,112 @@ export interface VariableEntry {
   /** A bounded `repr`, for built-in values only. */
   readonly value?: string;
 }
+
+/**
+ * Where a value sits among a run's globals (14c-ii): a global's name, then
+ * one position per level below it, in the container's own iteration order.
+ * Positions, not keys, so a dict's integer or tuple keys need no encoding.
+ * They hold only until the next run changes the namespace.
+ */
+export interface VariablePath {
+  readonly name: string;
+  readonly steps: readonly number[];
+}
+
+/** One column to sort a frame's rows by: a {@link FrameColumn.field}. */
+export interface FrameSort {
+  readonly field: string;
+  readonly descending: boolean;
+}
+
+/** List the children of the built-in container at `path`. */
+export interface InspectChildrenRequest {
+  readonly kind: "children";
+  readonly path: VariablePath;
+}
+
+/** Describe the DataFrame, Series or 1-D or 2-D `ndarray` at `path`. */
+export interface InspectFrameRequest {
+  readonly kind: "frame";
+  readonly path: VariablePath;
+}
+
+/** One page of the frame at `path`, filtered by `query` (a pandas
+ * `DataFrame.query()` expression, or empty for none) and then sorted. */
+export interface InspectRowsRequest {
+  readonly kind: "rows";
+  readonly path: VariablePath;
+  /** {@link InspectFrameResult.signature}, as the frame was opened. */
+  readonly signature: string;
+  readonly start: number;
+  readonly limit: number;
+  readonly sort: readonly FrameSort[];
+  readonly query: string;
+}
+
+export type InspectRequest =
+  InspectChildrenRequest | InspectFrameRequest | InspectRowsRequest;
+
+/** A container's children. Each entry's `name` is its label: `[3]` for a
+ * position in a list or tuple, `#3` in a set, the key's bounded `repr` in a
+ * dict. An entry's position is its index in `entries`. */
+export interface InspectChildrenResult {
+  readonly kind: "children";
+  /** The path's labels, from the global's name down. */
+  readonly trail: readonly string[];
+  /** The container's type. */
+  readonly type: string;
+  readonly entries: readonly VariableEntry[];
+  /** How many children past the listing cap were left out. */
+  readonly omitted: number;
+}
+
+/** One column of a frame, its index levels first. */
+export interface FrameColumn {
+  /** `i<n>` for index level n, `c<n>` for column n. */
+  readonly field: string;
+  readonly label: string;
+  readonly dtype: string;
+  /** A number, not a Boolean: right-aligned. */
+  readonly numeric: boolean;
+}
+
+export interface InspectFrameResult {
+  readonly kind: "frame";
+  readonly trail: readonly string[];
+  readonly type: string;
+  readonly columns: readonly FrameColumn[];
+  readonly rowCount: number;
+  /** Names the columns' labels and types. A rows request carries it back,
+   * and a frame whose columns have changed since answers `changed`. */
+  readonly signature: string;
+}
+
+export interface InspectRowsResult {
+  readonly kind: "rows";
+  /** One array per row, positionally matching the frame's columns. A cell
+   * is a JSON scalar: a string, a finite number, a Boolean or `null`. */
+  readonly rows: readonly (readonly unknown[])[];
+  /** Rows after the filter. */
+  readonly count: number;
+}
+
+/** Why a value could not be inspected. `missing`: the path leads nowhere
+ * now. `not-container`, `not-frame`: it leads to something else. `changed`:
+ * the frame's columns are not the ones it was opened with. `query`, `sort`:
+ * pandas refused the filter or the sort, and `detail` says why. */
+export interface InspectFailure {
+  readonly kind: "error";
+  readonly reason:
+    "missing" | "not-container" | "not-frame" | "changed" | "query" | "sort";
+  readonly detail?: string;
+}
+
+export type InspectResult =
+  | InspectChildrenResult
+  | InspectFrameResult
+  | InspectRowsResult
+  | InspectFailure;
 
 /** What one run left in the interpreter. */
 export interface VariablesSnapshot {

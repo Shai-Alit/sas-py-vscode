@@ -6,7 +6,11 @@
   sets; amended 2026-10-01 by
   [ADR-0048](0048-a-trailing-dataframe-is-a-sortable-grid.md):
   `ExecuteOptions` gains `dataFrameGrid`, the grid caps a cell sets, and
-  `RichOutput` gains an `application/vnd.python-on-viya.dataframe+json` arm
+  `RichOutput` gains an `application/vnd.python-on-viya.dataframe+json` arm;
+  amended 2026-12-02 by
+  [ADR-0050](0050-variables-open-through-an-inspect-job.md):
+  `ExecutionBackend` gains `inspect`, under the same busy contract as
+  `execute`
 - **Date:** 2026-08-16
 - **Decides:** the exact shape of the interface everything above execution talks
   to, and what the dialect layer is allowed to own

@@ -126,10 +126,28 @@ export function activate(context: vscode.ExtensionContext): void {
   // set, through `src/contextKeys.ts`, so it needs nothing passed in.
   registerCommandsView(context);
 
+  // Phase 7b: the data viewer's own panel manager — one `WebviewPanel` per
+  // open table (`src/data/dataViewerPanel.ts`, ADR-0028), constructed here so
+  // its lifetime is the extension's own and every panel it opens is disposed
+  // on deactivation via `context.subscriptions` (wired inside
+  // `registerDataExplorer`, which owns the command that calls `.open`).
+  // Constructed before `registerCasExplorer` below (8c): both the "SAS
+  // Libraries" and "CAS" trees' own `openTable`/`openCasTable` commands share
+  // this one manager, each wrapping its own adapter in a `TableSource`
+  // (`LibraryTableSource`/`CasTableSource`) rather than each owning a
+  // separate panel manager. The Variables view shares it too (14c-ii,
+  // `FrameTableSource`), so it is built before that view.
+  const dataViewerPanels = new DataViewerPanelManager(context.extensionUri, {
+    log: output,
+  });
+
   // 14c: the Variables view. Run File and the notebook controller report
   // each run's variables to it. Choosing another profile means the next run
   // is on another session, so every list shown is dropped.
-  const variables = registerVariablesView(context);
+  const variables = registerVariablesView(context, {
+    dataViewerPanels,
+    log: output,
+  });
   let viewedProfile = profiles.activeName();
   context.subscriptions.push(
     profiles.onDidChange(() => {
@@ -317,20 +335,6 @@ export function activate(context: vscode.ExtensionContext): void {
     },
     { transport },
   );
-
-  // Phase 7b: the data viewer's own panel manager — one `WebviewPanel` per
-  // open table (`src/data/dataViewerPanel.ts`, ADR-0028), constructed here so
-  // its lifetime is the extension's own and every panel it opens is disposed
-  // on deactivation via `context.subscriptions` (wired inside
-  // `registerDataExplorer`, which owns the command that calls `.open`).
-  // Constructed before `registerCasExplorer` below (8c): both the "SAS
-  // Libraries" and "CAS" trees' own `openTable`/`openCasTable` commands share
-  // this one manager, each wrapping its own adapter in a `TableSource`
-  // (`LibraryTableSource`/`CasTableSource`) rather than each owning a
-  // separate panel manager.
-  const dataViewerPanels = new DataViewerPanelManager(context.extensionUri, {
-    log: output,
-  });
 
   // Phase 7c-ii: the table properties/columns panel manager — fully static
   // (`src/data/tablePropertiesPanel.ts`), so unlike `dataViewerPanels` above

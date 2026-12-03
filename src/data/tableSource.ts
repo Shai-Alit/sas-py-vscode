@@ -100,6 +100,10 @@ export interface TableSource {
    * Libraries" or "CAS", matching the tree each backend's own failures are
    * already logged under. */
   readonly logPrefix: string;
+  /** The filter box's placeholder, saying what the filter text means, or
+   * `undefined` for the viewer's own SAS `WHERE` one. A pandas frame's
+   * filter is a `DataFrame.query()` expression (14c-ii). */
+  readonly filterPlaceholder?: string | undefined;
 
   /** Resolves whatever this table needs opened before its columns or rows
    * can be read — called once, before the first {@link getColumns}. */

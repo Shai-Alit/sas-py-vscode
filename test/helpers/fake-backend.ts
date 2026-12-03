@@ -29,6 +29,8 @@ import type {
   ExecutionBackend,
   ExecutionHandle,
   ExecutionOutcome,
+  InspectRequest,
+  InspectResult,
   Program,
   RichOutput,
   RuntimeCapabilities,
@@ -77,6 +79,11 @@ export interface FakeBackendOptions {
    * failure to model `runtime-unavailable` or any other seam failure.
    */
   runtimeProbeResult?: BackendResult<RuntimeCapabilities>;
+  /**
+   * What {@link ExecutionBackend.inspect} resolves with for a request (14c-ii).
+   * Defaults to a `missing` answer: the value is not there.
+   */
+  inspectResult?: (request: InspectRequest) => BackendResult<InspectResult>;
 }
 
 export interface FakeBackend extends ExecutionBackend {
@@ -337,6 +344,28 @@ export function createFakeBackend(
         };
       if (result.ok) runtime = result.value;
       return Promise.resolve(result);
+    },
+
+    inspect(request: InspectRequest) {
+      if (!connected) {
+        return Promise.resolve(
+          fail({ code: "not-connected" }, "inspecting a variable"),
+        );
+      }
+      if (current !== undefined) {
+        return Promise.resolve(
+          fail(
+            { code: "busy", running: current.handle.id },
+            "inspecting a variable",
+          ),
+        );
+      }
+      return Promise.resolve(
+        options.inspectResult?.(request) ?? {
+          ok: true,
+          value: { kind: "error", reason: "missing" },
+        },
+      );
     },
 
     get runs() {

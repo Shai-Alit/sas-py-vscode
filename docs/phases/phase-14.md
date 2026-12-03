@@ -181,9 +181,11 @@ scrubbed from what is recorded here.
   byte-capped macro variable, Findings 14.11–14.13;
   [PR #260](https://github.com/Shai-Alit/sas-py-vscode/pull/260), squash
   `ef21af6`, merged 2026-12-02).
-- ☐ 14c-ii — a Spyder-style Variables table: a sortable grid in the
-  sidebar, and a double-click that opens a variable (decided, Sean,
-  2026-12-02); probes P9 and P10 done.
+- ☑ 14c-ii — a Spyder-style Variables table: a sortable grid in the
+  sidebar, and a double-click that opens a variable (ADR-0050, Findings
+  14.14–14.15; manual items 14.13–14.20 pass, 2026-12-03).
+- ☐ 14c-iii — opening a variable made fast enough to use (Sean,
+  2026-12-03); scoping and probes to come.
 - ☐ 14d — the SAS Libraries tree refreshed by every run, following the
   active editor's session (decided); probe P6 done (Finding 14.10).
 - ☐ 14e — Sean's concurrency decision, then its ADR.
@@ -340,6 +342,250 @@ merged. What was established, for the scoping that starts the slice:
   reconciled at the Phase 14 housekeeping checkpoint.
 - **Carried in:** the `notebookLabel` comment and a test for that branch,
   from PR #260's review (above).
+
+### 14c-ii scoped, 2026-12-02
+
+Sean confirmed the recommendations above and settled the rest:
+
+- **One slice**, not split: the table, container drill-down and the
+  DataFrame viewer land together.
+- **The sidebar** is a webview view with Name, Type, Size and Value
+  columns, sortable, keeping 14c's per-surface model and notes
+  (`src/variables/model.ts`).
+- **A container opens in an editor tab**: a dict, list, tuple or set
+  shows as a key/type/size/value table with a breadcrumb, and a
+  double-click goes a level deeper in that tab.
+- **A DataFrame, Series or `ndarray`** opens in the Phase 7 data viewer
+  through a new `TableSource` that pages from pandas. Its filter box takes
+  a pandas `DataFrame.query()` expression, and says so: the placeholder
+  becomes a `TableSource` field rather than the viewer's fixed "SAS WHERE
+  clause" text.
+- **A request during a run is refused**, as ADR-0012 refuses any second
+  submission. Queueing stays with 14e.
+
+How it is built, from the code and probes P9–P10:
+
+- **An inspect job.** Opening, drilling and paging are each one small job
+  in the surface's own session, following `probeRuntime`'s shape in
+  `procPython.ts`: the busy guard, a fixed helper, a result file in the
+  working directory read through `getFiles`, then deleted. A file, not a
+  macro variable, because a 200-row page (~50 KB, P10) is past Finding
+  14.11's cap. This adds a method to `ExecutionBackend`, a seam change, so
+  it gets an ADR.
+- **The request is data, never code.** The variable's name, its path, the
+  sort and the filter reach Python as JSON the fixed helper reads. Nothing
+  the user typed or the namespace holds is spliced into Python source. A
+  path is a list of positions, not keys, so integer and tuple keys work.
+  A tab opens nothing from a listing that is still loading or that a
+  later run has made stale, since a position indexes the listing on
+  screen; a stale tab offers Refresh first.
+- **It still never calls user code.** Drill-down follows built-in
+  containers only, matched by type identity as 14c's helper does. A
+  frame's object cells that are not built-ins are written as `<TypeName>`,
+  not through P9's `default_handler=str`, which would call a user
+  `__str__`. `DataFrame.query()` runs the user's own expression, typed by
+  the user, which is their code by choice.
+
+### 14c-ii — the Variables table, 2026-12-02
+
+Built as scoped above; [ADR-0050](../adr/0050-variables-open-through-an-inspect-job.md)
+records the decision and amends ADR-0015. P9 and P10 are written up as
+Findings 14.14 and 14.15.
+
+- **The seam.** `ExecutionBackend.inspect(request, signal)` takes an
+  `InspectRequest` (children, frame or rows) and answers an
+  `InspectResult`. It sits under `execute`'s busy contract: a busy
+  session, no session or a pre-aborted signal answers at once, and nothing
+  reaches the server. A run hands the view its backend with its snapshot
+  (`VariablesSink.runEnded(surface, snapshot, backend)`), so an inspection
+  always goes to the session whose namespace was listed and never starts
+  one.
+- **The job** (`src/backend/variableInspect.ts`, no `vscode`). A fixed
+  helper is uploaded once per connection as `PYVINSP`. The request, JSON
+  with a fresh id, is written to `PYVINREQ`, whose fileref is cached per
+  connection. The step saves and restores `SYSCC` like the snapshot's, and
+  hands the helper its request's path in a macro variable. The answer is
+  `pyviya_inspect.json` beside the request (an absolute path, Finding
+  13.19). It is read by the working-directory listing, capped by
+  `MAX_CAPTURE_BYTES`, deleted, and accepted only if it echoes the id.
+- **The helper never calls user code.** It shares 14c's describing code
+  (`DESCRIBE_SOURCE`, now one constant both helpers use). A path is
+  positions, not keys. A cell is a JSON scalar: an `int` past 2^53 as text,
+  NaN as `null`, infinity as `"inf"`, pandas' and NumPy's scalars through
+  their own conversions, and anything else as `<TypeName>`. An object or
+  category column is sorted through a stand-in key, so a user `__lt__` is
+  never called, a categorical sorts by its categories' order, and a
+  `Decimal` by its value; a column pandas cannot order answers "sort".
+  `query` runs with an empty local namespace, so `@name` reads the user's
+  globals. A frame's columns are hashed into a
+  signature that every page sends back, so a frame that changed shape
+  answers "changed" rather than filling old headers. Limits: 1,000
+  children, 1,000 rows a page, 1,000 characters a cell.
+- **The view.** The sidebar is a webview view (`package.json`'s
+  `"type": "webview"`) with its own bundle, `dist/webview/variables.js`,
+  and the data viewer's CSP. `model.ts` keeps 14c's state and notes and
+  adds `openKind`. A container opens in an editor tab
+  (`containerPanel.ts`), one per surface and name, with a breadcrumb. A
+  tab does not reload after a run. It shows Refresh, because a reload
+  started as a notebook cell ends would take the guard ahead of Run All's
+  next cell. A DataFrame, Series, or 1-D or 2-D `ndarray` opens in the
+  data viewer through `FrameTableSource` (`frameSource.ts`), which runs
+  its inspections one at a time, because the grid asks for two blocks
+  at once. The viewer's
+  filter placeholder is now a `TableSource` field, and this source's names
+  pandas' `query()`.
+- **A double-click during a run** is refused up front with an information
+  message. The trade-off the other way round: an inspection holds the
+  guard for about half a second plus the read, so a Run started in that
+  window gets the ordinary busy message.
+- **Carried in from PR #260:** `notebookLabel`'s fallback now says why it
+  returns the raw key, and an integration case covers that branch.
+
+Tests: `backend-variable-inspect.test.ts` (encode and parse),
+`variables-webview-model.test.ts` (rows, columns, sort, problems), a
+`ProcPythonBackend` suite for the job (busy, cancel, reattach, cap, stale
+answer, delete failure), `variables-open.test.ts` (tabs and the frame
+source), a rewritten `variables-view.test.ts`, and
+`variables-inspect-helper.test.ts`, which runs the helper under a real
+Python with objects that record any call made on them.
+
+The adversarial pass (a subagent, at Sean's request, 2026-12-02) raised
+twelve findings; each was checked against the code. Taken:
+
+- A NumPy array held in a cell made the helper raise on `.item()`, so
+  no page of that frame could be read. Only NumPy scalars are converted
+  now, inside a `try`; `datetime64` and `timedelta64` are written as text
+  rather than nanosecond integers.
+- Column labels that were NumPy or pandas values (a pivot's years) read
+  `<int64>`, and the signature could not tell two such frames apart. A
+  label is now the cell's text.
+- The grid asks for two blocks at once, and the second was refused as
+  busy. `FrameTableSource` now queues its own calls.
+- An abort freed the guard while the job still ran on the server, so
+  the next Run would have queued behind it. An abort now cancels the
+  job, as Cancel does for a run, and the guard waits for that.
+- A container tab could open a child by a position from a listing that
+  was loading or stale. It now ignores a double-click until the listing
+  is current.
+- A page starting past the end (a frame that shrank) answered
+  "missing". It is an empty page now.
+- An ordered categorical sorted by label and a `Decimal` as text. Both
+  sort as pandas would.
+- A failed helper run now sends the helper again next time, in case the
+  user's code cleared its filerefs. Smaller items: a log line through
+  `l10n.t`, and the corrections to this file and ADR-0050.
+
+Not taken. Sean recorded two as follow-ups, outside this slice
+(2026-12-03):
+
+- **Follow-up: queue inspections in the backend.** Two viewers on one
+  session, or a double-click in the sidebar while a page loads, still
+  meet `busy`, and the sidebar then says "A run is in progress". Queueing
+  inside `ProcPythonBackend.inspect`, still refusing during a run, would
+  change ADR-0050's "fails with `busy`" contract, so it needs an ADR
+  amendment. It sits next to 14e's concurrency decision.
+- **Follow-up: refresh an open data viewer after a run.** Pages it holds
+  stay as read and later pages read the new namespace, as
+  `docs/variables.md` and ADR-0050 now say. A fix needs a new
+  host-to-webview "start over" message in the data viewer, which the SAS
+  table viewer shares.
+
+A time limit on an inspection was not taken either: closing the tab or
+viewer now stops it.
+
+After the fixes: `npm run verify` green (2,428 unit; coverage
+96.87/96.34/96.73/96.87); integration tier green (716 passing, the new
+helper cases run against pandas 3.0.3); `npm run check:docs` green. Manual
+items 14.13–14.20 (`docs/dev/manual-tests/phase-14.md`) pass (Sean,
+2026-12-03). Everything works, but slowly enough to need its own slice,
+14c-iii, below.
+
+### 14c-iii proposed — opening a variable must be fast, 2026-12-03
+
+Sean, after the 14c-ii manual pass: a developer should not wait several
+seconds for a small dict or DataFrame to open on a double-click. A sort or
+a query on an open frame takes 5–6 s, and going back up a container's
+breadcrumb to a level already seen takes as long as the first visit.
+
+**Sean's proposal: values ride back with the run.** When a user runs a
+file, the run's own job also writes out the values of its variables, up
+to a size limit, beside the snapshot 14c already takes. The output
+appears as it does today. Behind the scenes the extension reads those
+values back and holds them in memory for that surface. The table, a
+container tab and the data viewer read from that copy, so opening,
+drilling, going back up and sorting are local. A job goes to Viya only for
+a value past the limit, which pages from the server as 14c-ii does now.
+The copy is discarded when its session ends. No extra job is added; the
+cost is the read, below.
+
+Where the time goes today, read from the code against Findings
+14.14–14.15. None of it is yet timed end to end:
+
+- Every inspection is a job (about 0.5 s) plus reading its answer through
+  the working directory (session → `getFiles` → `getDirectoryMembers` →
+  `getFile`, about 1.1 s), however small the answer (Finding 14.14).
+- Opening a frame is three of these, one after another: the `frame`
+  request, then the grid's first two 100-row blocks (`cacheBlockSize` in
+  `dataViewerEntry.tsx`, shared with SAS tables), which `FrameTableSource`
+  runs in turn. That is about 5 s. A sort or a query fetches both blocks
+  again, two jobs and the sort (0.2–0.3 s on a million rows, Finding
+  14.15): about 3.5 s, short of the 5–6 s Sean saw, so end-to-end timing
+  is the first thing to probe.
+- `ContainerPanel` keeps no listing once it moves away. Every breadcrumb
+  step and every revisit is a new `children` job.
+
+What the proposal would cost, estimated from those findings and to be
+confirmed by probe:
+
+- **Writing** the values happens in the run's own job, after the
+  snapshot step, so it adds Python time only (serialising, inside the
+  helper's limits) and no round trip.
+- **Reading** them back is the cost. Values that fit Finding 14.11's
+  macro-variable cap can come back the way the snapshot does, for about
+  the cost of one more small read. Anything bigger needs the working-
+  directory file read: about 1.1 s fixed, then growing with size (6 MB in
+  1.6 s, Finding 14.12). The output is already on screen by then, so the
+  user does not wait for it. A Run started in that time does, unless the
+  read can go on while the session's next job runs. That is unprobed, and
+  it matters most for a notebook's Run All, where the next cell starts at
+  once. Giving each run's file its own name keeps the next run from
+  overwriting it mid-read.
+- **Limits**: a cap per variable and per run, chosen by Sean. A value past
+  it gets 14c-ii's describe-only row, and opening it pages from the
+  server as now.
+- **Memory**: the copy is held in the extension host per surface, so the
+  per-run cap is also the memory bound. It is replaced by each run and
+  discarded by the hooks that already empty the view (Reset Python State,
+  sign-out, a profile switch, 14c), plus the session ending or the
+  notebook closing.
+- **Safety**: it must still never call user code. Every value written
+  obeys the helper's existing describe and encode rules, with depth and
+  child limits.
+
+Changes that help with or without it (they also speed up the values past
+the cap):
+
+- Answer a small inspection through a macro variable, as the snapshot
+  does (under Finding 14.11's cap), rather than a file. Most dict and list
+  listings would skip the ~1.1 s read.
+- Put the first page of rows in the `frame` answer and have the grid ask
+  for one block, so opening a frame is one job, not three.
+- Keep each container level's listing, and each frame page by sort,
+  filter and start, until the next run, so going back up and repeating a
+  sort cost nothing.
+- For a frame the run brought back, sort locally in the grid. `query()`
+  still needs pandas, so a query either runs on the server or the filter
+  box offers a local filter for local frames: Sean's choice.
+
+Open, all Sean's: the caps, the query question above, and whether the
+read waits for notebooks' Run All. Probes for the scoping: the end-to-end
+time of each step above, the serialising time and read time for values of
+a few sizes, a macro-variable answer against a file answer, and whether a
+`getFile` proceeds while the next job runs in the same session. Serving
+the viewer from a local copy changes ADR-0050's "each open is an inspect
+job", so the slice amends that ADR. 14c-ii's two follow-ups (queueing inspections, and
+refreshing an open data viewer after a run) touch the same code and could
+join this slice.
 
 ---
 
@@ -581,3 +827,58 @@ them no shape or size; manual item 14.6 missed it the first time. The
 helper now accepts `pandas` exactly as well as `pandas.` and longer. A
 type's module name differs between library versions, so any later check of
 one (14c-ii's included) must allow both.
+
+### Finding 14.14 — A later job reads what a run left, in half a second plus the read (2026-12-02)
+
+**Documented:** nothing on reading an interpreter's globals from a second
+job; `PROC PYTHON` keeps one interpreter per session until `restart`.
+
+**Observed** (probe P9, Sean's approval, a throwaway `SAS Studio compute
+context` session, deleted afterwards, read back `404`; code reached Python
+as a DATA-step-written fileref run with `infile=`, Finding 14.9). After a
+Run File-style step (`proc python restart infile=`, 3.9 s), three separate
+inspect jobs in the same session each saw its globals. They read a dict's
+five children (types, lengths, a DataFrame's shape inside the dict), a
+value three levels deep, and a 100,000-row DataFrame's dtypes and first 200
+rows, written as `to_json(orient="split")` to a working-directory file
+(19 KB). Python time 1.5–2.6 ms; job wall clock 0.50–0.57 s; reading the
+file by session → `getFiles` → `getDirectoryMembers` → `getFile`
+1.12–1.17 s. Afterwards the helper's name was gone and the run's own
+`answer` was still 41. `to_json` wrote a categorical as its label, `None`
+as `null`, a datetime as ISO text, and a dict-valued cell as a nested JSON
+object (through `default_handler=str`, which 14c-ii does not use, since it
+would call a user `__str__`).
+
+**What this establishes.** The namespace a Run File leaves stays readable
+by later jobs until the next run restarts it, so a variable can be opened
+after its run ends. An inspection costs about half a second of job plus the
+read; the four-request read is most of it.
+
+### Finding 14.15 — Paging a million-row DataFrame from pandas costs about 2 s a page (2026-12-02)
+
+**Observed** (probe P10, same approval, a second throwaway session, deleted
+afterwards, read back `404`): a 1,000,000 × 20 frame (10 float, 5 int and 3
+object-string columns, a datetime and a categorical; 169 MB deep; built in
+0.72 s). One 200-row page per job (~50 KB of JSON), the sort or filter
+recomputed every time, nothing cached:
+
+| Page | Python | Job | + 4-request read | Total |
+|---|---|---|---|---|
+| unsorted, row 0 | 2.0 ms | 0.53 s | 1.25 s | 1.78 s |
+| unsorted, row 500,000 | 2.3 ms | 0.55 s | 1.16 s | 1.72 s |
+| sorted by a float | 297 ms | 0.70 s | 1.22 s | 1.92 s |
+| sorted by an object string | 206 ms | 0.52 s | 1.17 s | 1.69 s |
+| sorted by two columns | 272 ms | 0.85 s | 1.21 s | 2.06 s |
+| filtered (31,940 rows) | 18 ms | 0.51 s | 1.23 s | 1.74 s |
+| filtered + sorted (159,011 rows) | 57 ms | 0.51 s | 1.16 s | 1.67 s |
+
+`getFile` alone: 0.38–0.42 s per page.
+
+**What this establishes.** Paging a frame from pandas, one job per page,
+is workable at this size: the job floor (~0.5 s) and the read dominate, and
+re-sorting a million rows adds only 0.2–0.3 s, so caching the sort order is
+an optimisation, not a necessity. A page is far past Finding 14.11's macro
+variable cap, so the answer travels as a file. Not settled: object columns
+with large values, frames hundreds of columns wide, frames past about 10 M
+rows, and a page while the session is busy (it would queue, Finding 14.3;
+14c-ii refuses instead).

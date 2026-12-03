@@ -2,8 +2,9 @@
 // SPDX-License-Identifier: Apache-2.0
 
 /**
- * The Variables view's state and presentation (14c), kept free of `vscode`
- * so the unit tier covers it. `variablesView.ts` is the thin shell around it.
+ * The Variables view's state and presentation (14c; a table since 14c-ii),
+ * kept free of `vscode` so the unit tier covers it. `variablesView.ts` is the
+ * thin shell around it.
  *
  * The view shows one surface at a time: Run File's session, or one
  * notebook's (ADR-0035 gives each its own session). Each surface keeps the
@@ -12,6 +13,7 @@
  * than being cleared: a stale list with a note says more than an empty one.
  */
 
+import { type ExecutionBackend } from "../backend/backend";
 import {
   type VariableEntry,
   type VariablesSnapshot,
@@ -21,14 +23,24 @@ import {
  * reports under its own URI. */
 export const RUN_FILE_SURFACE = "runFile";
 
+/** What opening a variable needs from the backend that ran: the session
+ * that holds its namespace (14c-ii). */
+export type VariableInspector = Pick<ExecutionBackend, "inspect" | "busy">;
+
 /** What a run path tells the view. A narrow port, so the run commands and
  * the notebook controller never depend on the view itself. */
 export interface VariablesSink {
   /** A run on `surface` has started. */
   runStarted(surface: string): void;
   /** A run on `surface` has ended. `snapshot` is absent when it delivered
-   * none: it failed before finishing, was cancelled, or the capture failed. */
-  runEnded(surface: string, snapshot: VariablesSnapshot | undefined): void;
+   * none: it failed before finishing, was cancelled, or the capture failed.
+   * `inspector` is the backend the run used, which holds the namespace a
+   * double-click looks into. */
+  runEnded(
+    surface: string,
+    snapshot: VariablesSnapshot | undefined,
+    inspector?: VariableInspector,
+  ): void;
   /** `surface`'s interpreter no longer holds what its last run left (Reset
    * Python State), so nothing is shown for it until its next run. */
   forget(surface: string): void;
@@ -40,6 +52,8 @@ export interface VariablesSink {
 /** One surface's state. */
 export interface SurfaceState {
   readonly snapshot?: VariablesSnapshot;
+  /** The backend of the surface's last run, absent until one has ended. */
+  readonly inspector?: VariableInspector;
   readonly running: boolean;
   /** The last run ended without a snapshot. The one shown, if any, is
    * older. */
@@ -55,12 +69,18 @@ export function started(state: SurfaceState | undefined): SurfaceState {
 export function ended(
   state: SurfaceState | undefined,
   snapshot: VariablesSnapshot | undefined,
+  inspector?: VariableInspector,
 ): SurfaceState {
+  // A run that delivered no snapshot still ran in this backend's session,
+  // which now holds whatever namespace is left.
+  const latest = inspector ?? state?.inspector;
+  const kept = latest === undefined ? {} : { inspector: latest };
   if (snapshot !== undefined) {
-    return { snapshot, running: false, stale: false };
+    return { snapshot, ...kept, running: false, stale: false };
   }
   return {
     ...(state?.snapshot === undefined ? {} : { snapshot: state.snapshot }),
+    ...kept,
     running: false,
     stale: true,
   };
@@ -92,13 +112,62 @@ export function noteFor(state: SurfaceState | undefined): ViewNote {
   return { kind: "none" };
 }
 
-/** One row of the view. */
+/** What a double-click on a row opens: a container's children in a tab,
+ * or a frame in the data viewer. */
+export type OpenKind = "children" | "frame";
+
+/** One row of the table: the four columns Spyder's explorer has. */
 export interface VariableRow {
-  readonly label: string;
-  /** Type, then size, then a short value: what fits beside the name. */
-  readonly description: string;
+  readonly name: string;
+  /** The type, with an array's dtype. */
+  readonly type: string;
+  /** A shape and size in bytes, or a container's length. Empty for
+   * anything else. */
+  readonly size: string;
+  /** What {@link size} sorts by: bytes, else the number of items. */
+  readonly sizeKey: number;
+  readonly value: string;
   /** Every field, one per line. */
   readonly tooltip: string;
+  readonly opens: OpenKind | undefined;
+}
+
+const CONTAINERS: ReadonlySet<string> = new Set([
+  "list",
+  "tuple",
+  "dict",
+  "set",
+  "frozenset",
+]);
+
+/**
+ * What a double-click on `entry` opens, if anything. A non-empty built-in
+ * container lists its children; a DataFrame, a Series, or an `ndarray` of
+ * one or two dimensions opens in the data viewer. pandas' module is `pandas`
+ * under pandas 3 and `pandas.core.frame` and the like under pandas 2
+ * (Finding 14.13). Nothing else opens: looking inside a user's own object
+ * could run its code.
+ */
+export function openKind(entry: VariableEntry): OpenKind | undefined {
+  if (entry.module === "builtins" && CONTAINERS.has(entry.type)) {
+    return entry.length === undefined || entry.length > 0
+      ? "children"
+      : undefined;
+  }
+  const pandas =
+    entry.module === "pandas" || entry.module.startsWith("pandas.");
+  if (pandas && (entry.type === "DataFrame" || entry.type === "Series")) {
+    return "frame";
+  }
+  if (
+    entry.module === "numpy" &&
+    entry.type === "ndarray" &&
+    entry.shape !== undefined &&
+    (entry.shape.length === 1 || entry.shape.length === 2)
+  ) {
+    return "frame";
+  }
+  return undefined;
 }
 
 /**
@@ -106,12 +175,6 @@ export interface VariableRow {
  * `(1000, 3)`), so nothing here needs translating.
  */
 export function rowFor(entry: VariableEntry): VariableRow {
-  const kind = typeName(entry);
-  const parts = [kind];
-  const size = sizeText(entry);
-  if (size !== undefined) parts.push(size);
-  if (entry.value !== undefined) parts.push(entry.value);
-
   const tooltip = [`${entry.name}: ${qualifiedName(entry)}`];
   if (entry.shape !== undefined)
     tooltip.push(`shape ${shapeText(entry.shape)}`);
@@ -121,10 +184,18 @@ export function rowFor(entry: VariableEntry): VariableRow {
   if (entry.value !== undefined) tooltip.push(entry.value);
 
   return {
-    label: entry.name,
-    description: parts.join("  "),
+    name: entry.name,
+    type: typeName(entry),
+    size: sizeText(entry) ?? "",
+    sizeKey: entry.bytes ?? entry.length ?? itemCount(entry.shape) ?? 0,
+    value: entry.value ?? "",
     tooltip: tooltip.join("\n"),
+    opens: openKind(entry),
   };
+}
+
+function itemCount(shape: readonly number[] | undefined): number | undefined {
+  return shape?.reduce((total, each) => total * each, 1);
 }
 
 function typeName(entry: VariableEntry): string {

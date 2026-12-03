@@ -544,7 +544,7 @@ export function createNotebookExecutionHandlers(
       }
       return settled.value.succeeded;
     } finally {
-      variables?.runEnded(surface, snapshot);
+      variables?.runEnded(surface, snapshot, backend);
       currentRun = undefined;
     }
   };

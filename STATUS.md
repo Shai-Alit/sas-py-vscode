@@ -245,16 +245,15 @@ Variables view) merged 2026-12-02 as
 `ef21af6`), snapshot through a byte-capped macro variable (Findings
 14.11–14.13); manual items 14.6–14.12 pass.
 
-**14c-ii, a Spyder-style Variables table, is built on
-`feat/14c-ii-variables-table` (2026-12-02), its adversarial pass done
-and folded in, and manual items 14.13–14.20 pass (Sean, 2026-12-03); its
-PR is next.** A sortable webview grid
+**14c-ii, a Spyder-style Variables table, merged 2026-12-03 as
+[PR #261](https://github.com/Shai-Alit/sas-py-vscode/pull/261)** (squash
+`8a8cbf5`); manual items 14.13–14.20 pass. A sortable webview grid
 replaces 14c's tree, and a double-click opens a variable: a container in an
 editor tab you can drill into, a DataFrame, Series or array in the data
 viewer, paged from pandas. Each open is a small inspect job in the
 session that ran the code ([ADR-0050](docs/adr/0050-variables-open-through-an-inspect-job.md),
 amending ADR-0015; Findings 14.14–14.15). See `phase-14.md`'s Runbook
-entry "14c-ii — the Variables table". **After that: 14c-iii** (opening
+entry "14c-ii — the Variables table". **Next: 14c-iii** (opening
 a variable made fast enough to use: it works, but a small dict or frame
 takes seconds to open and a sort 5–6 s). Sean's notes, where the time
 goes and what bringing values back with each run would cost are in `phase-14.md`'s Runbook
@@ -699,7 +698,7 @@ the Phase 13 housekeeping checkpoint. Per-phase detail
 | 11 — Remaining parity gaps | ✅ **done — 11a–11e all merged, 2026-09-17–21** (interactive window; CAS/SWAT SQL passthrough; pre-release bugs; CAS table properties/CSV export; session startup). AI-agent integration and CSV-guard research moved to Phase 12, 2026-09-22 ([ADR-0037](docs/adr/0037-ai-agent-integration-approach.md)). Three decided-to-build follow-ups (large-table confirmation for SAS library tables, a `CasProblem` for an oversized response, autoExec-error text) folded into Phase 12 as slice 12e, not started. Final PRs [#192](https://github.com/Shai-Alit/sas-py-vscode/pull/192)/[#193](https://github.com/Shai-Alit/sas-py-vscode/pull/193)/[#194](https://github.com/Shai-Alit/sas-py-vscode/pull/194)/[#195](https://github.com/Shai-Alit/sas-py-vscode/pull/195)/[#197](https://github.com/Shai-Alit/sas-py-vscode/pull/197)/[#199](https://github.com/Shai-Alit/sas-py-vscode/pull/199). `npm run verify` green (1,856 unit; coverage 96.38/95.85/96.16/96.38); `npm run test:integration` green (495 passing). Phase 11→12 housekeeping ran and closed 2026-09-22 (see above). | `docs/phases/phase-11.md` |
 | 12 — AI-agent integration | ✅ **done — every slice merged, decided or moved, 2026-09-22–29.** Agent Skill, CSV formula guard, inline graphics ([ADR-0038](docs/adr/0038-every-run-is-wrapped-in-a-named-ods-destination.md)), session-poisoning fix ([ADR-0039](docs/adr/0039-every-job-switches-syntax-check-mode-off.md)), scheme rename for coexistence with the SAS extension ([ADR-0040](docs/adr/0040-every-uri-scheme-is-the-extensions-own.md)), Python startup snippet ([ADR-0041](docs/adr/0041-startup-snippet-is-a-separate-step-in-the-same-job.md)), reusable CAS connection, licence gate. 12o/12p (MCP server) moved to Phase 13 as 13l/13m. Final PR [#226](https://github.com/Shai-Alit/sas-py-vscode/pull/226), squash `7063b9c`. `npm run verify` green (2,018 unit; coverage 96.24/96.07/95.96/96.24); `npm run test:integration` green (544 passing). Phase 12→13 housekeeping ran and closed 2026-09-29 (see above). | `docs/phases/phase-12.md` |
 | 13 — Feature completion | ✅ **done — every slice merged, decided, dropped or moved, 2026-09-30–10-02; the last planned phase.** SAS Content upload/download and Copy/Paste, notebook cell results and a DataFrame grid, the SAS Server view, the Commands view, a snippet library, polish. The MCP server was removed before any release ([ADR-0044](docs/adr/0044-the-mcp-server-for-claude-code-is-removed.md)). Final PR [#245](https://github.com/Shai-Alit/sas-py-vscode/pull/245), squash `1e92dbd`; released in `v0.1.6`, 2026-10-02. `npm run verify` green (2,307 unit; coverage 96.70/96.36/96.66/96.70); `npm run test:integration` green (647 passing). Phase 13 housekeeping ran and closed 2026-10-02 (see above). | `docs/phases/phase-13.md` |
-| 14 — Workspace insight and concurrency | 🔨 **opened 2026-11-27 (Sean's call, from a user request).** 14a scoping and probes written (Findings 14.1–14.10); 14b (Pylance severity override) merged 2026-12-01 ([PR #258](https://github.com/Shai-Alit/sas-py-vscode/pull/258), squash `59788f3`); 14c (Variables view) merged 2026-12-02 ([PR #260](https://github.com/Shai-Alit/sas-py-vscode/pull/260), squash `ef21af6`); 14c-ii (Spyder-style Variables table, ADR-0050, Findings 14.14–14.15) built, manual pass done, PR next; 14c-iii (opening a variable made fast) proposed; 14d (libraries tree refreshed after every run) and 14e (concurrency decision) open. | `docs/phases/phase-14.md` |
+| 14 — Workspace insight and concurrency | 🔨 **opened 2026-11-27 (Sean's call, from a user request).** 14a scoping and probes written (Findings 14.1–14.10); 14b (Pylance severity override) merged 2026-12-01 ([PR #258](https://github.com/Shai-Alit/sas-py-vscode/pull/258), squash `59788f3`); 14c (Variables view) merged 2026-12-02 ([PR #260](https://github.com/Shai-Alit/sas-py-vscode/pull/260), squash `ef21af6`); 14c-ii (Spyder-style Variables table, ADR-0050, Findings 14.14–14.15) merged 2026-12-03 ([PR #261](https://github.com/Shai-Alit/sas-py-vscode/pull/261), squash `8a8cbf5`); 14c-iii (opening a variable made fast) next, to scope; 14d (libraries tree refreshed after every run) and 14e (concurrency decision) open. | `docs/phases/phase-14.md` |
 
 Each phase file bundles everything that phase needs: the plan section
 (architecture, scope), the runbook punch list (commands, order, barriers), and

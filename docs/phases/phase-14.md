@@ -183,7 +183,9 @@ scrubbed from what is recorded here.
   `ef21af6`, merged 2026-12-02).
 - ☑ 14c-ii — a Spyder-style Variables table: a sortable grid in the
   sidebar, and a double-click that opens a variable (ADR-0050, Findings
-  14.14–14.15; manual items 14.13–14.20 pass, 2026-12-03).
+  14.14–14.15; manual items 14.13–14.20 pass;
+  [PR #261](https://github.com/Shai-Alit/sas-py-vscode/pull/261), squash
+  `8a8cbf5`, merged 2026-12-03).
 - ☐ 14c-iii — opening a variable made fast enough to use (Sean,
   2026-12-03); scoping and probes to come.
 - ☐ 14d — the SAS Libraries tree refreshed by every run, following the
@@ -499,6 +501,15 @@ helper cases run against pandas 3.0.3); `npm run check:docs` green. Manual
 items 14.13–14.20 (`docs/dev/manual-tests/phase-14.md`) pass (Sean,
 2026-12-03). Everything works, but slowly enough to need its own slice,
 14c-iii, below.
+
+PR #261's reviews raised two findings, both wrong on inspection and
+answered on their threads, unchanged. Codex's one blocking finding,
+`style-src 'unsafe-inline'` in `webviewHtml.ts`, is the data viewer's
+policy under ADR-0028's exception, which that file's header already
+states. CodeQL's `js/missing-origin-check` on `variablesEntry.tsx` misses
+the `isTrustedOrigin` helper, as alert #8 on `entry.ts` did. The Claude
+reviewer found nothing blocking. Every required check passed on the first
+push. Merged 2026-12-03 as squash `8a8cbf5`.
 
 ### 14c-iii proposed — opening a variable must be fast, 2026-12-03
 

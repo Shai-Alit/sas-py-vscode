@@ -41,7 +41,7 @@ import {
 import {
   INSPECT_BYTES,
   INSPECT_FILEREF_NAME,
-  INSPECT_REQUEST_FILEREF_NAME,
+  INSPECT_REQUEST_NAME,
   INSPECT_RESULT_FILE_NAME,
   INSPECT_STEP,
 } from "../../src/backend/variableInspect";
@@ -327,9 +327,12 @@ interface RouterOptions {
   /** The value of the snapshot's own macro variable, `PYVIYA_VARS`. Absent
    * means the filter matches nothing. */
   variablesValue?: string;
-  /** Overrides the snapshot variable's read outright. */
+  /** Other variables the snapshot's prefix read finds: the values sent
+   * back with it (14c-iii), `PYVIYA_VARSPN` and its chunks. */
+  prefetchValues?: Readonly<Record<string, string>>;
+  /** Overrides the snapshot's prefix read outright. */
   variablesValueReply?: Reply;
-  /** Holds the snapshot variable's first read until this settles. */
+  /** Holds the snapshot's first prefix read until this settles. */
   variablesValueGate?: Promise<Reply>;
   /** Other fixed filerefs the session already holds, the way
    * {@link startupAssigned} holds the snippet's: `assign` answers
@@ -338,11 +341,21 @@ interface RouterOptions {
   /** Overrides the `assign` reply for the named filerefs only. */
   assignReplyFor?: Readonly<Record<string, Reply>>;
   /** The value of the macro variable the inspect step saves its `SYSCC`
-   * in (14c-ii). Absent means the filter matches nothing. */
+   * in (14c-ii). Absent means the read finds none. */
   inspectSyscc?: string;
-  /** Builds the inspect helper's answer file from the last request
-   * uploaded, so it can echo that request's id (14c-ii). */
+  /** Builds the inspect helper's answer from the request the last job
+   * carried in its `variables`, so it can echo that request's id. */
   inspectAnswer?: (request: Record<string, unknown>) => unknown;
+  /** Splits the answer's JSON into the macro variables the helper leaves
+   * (14c-iii); one chunk when absent. */
+  inspectChunks?: (text: string) => Readonly<Record<string, string>>;
+  /** The helper wrote its answer to a file: the read finds `PYVIYA_IAN`
+   * set to `F`, and `getFile` serves the answer. */
+  inspectViaFile?: boolean;
+  /** Overrides the inspection's prefix read outright. */
+  inspectReadReply?: Reply;
+  /** Holds the first job-state read until this settles. */
+  stateGate?: Promise<Reply>;
 }
 
 /** Where the router keeps a fixed fileref the session already holds,
@@ -402,8 +415,13 @@ function router(opts: RouterOptions): {
   let syserrortextCalls = 0;
   let directoryMemberCalls = 0;
   let getFileCalls = 0;
-  let lastUpload: Uint8Array | undefined;
+  let stateCalls = 0;
+  let lastInspectRequest: Record<string, unknown> | undefined;
   const deletedNames: string[] = [];
+  const inspectText = (): string | undefined =>
+    opts.inspectAnswer === undefined || lastInspectRequest === undefined
+      ? undefined
+      : JSON.stringify(opts.inspectAnswer(lastInspectRequest));
 
   const requests: ComputeRequest[] = [];
   const client: ComputeClient = {
@@ -521,10 +539,17 @@ function router(opts: RouterOptions): {
           return ok({ id: filerefName }, { etag: '"v1"' });
         case "upload":
           if (opts.uploadReply !== undefined) return opts.uploadReply;
-          lastUpload = request.rawBody;
           return ok(undefined, { status: 201 });
-        case "execute":
+        case "execute": {
           executeCalls += 1;
+          const carried = (
+            request.body as { variables?: Record<string, string> }
+          ).variables?.[INSPECT_REQUEST_NAME];
+          if (carried !== undefined) {
+            lastInspectRequest = JSON.parse(
+              Buffer.from(carried, "base64").toString("utf8"),
+            ) as Record<string, unknown>;
+          }
           if (executeCalls === 1 && opts.executeGate !== undefined) {
             return await opts.executeGate;
           }
@@ -554,8 +579,9 @@ function router(opts: RouterOptions): {
                 },
               ],
             },
-            { status: 201 },
+            { status: 201, etag: '"job-v1"' },
           );
+        }
         case "log": {
           logCalls += 1;
           if (logCalls === 1 && opts.logGate !== undefined) {
@@ -582,6 +608,10 @@ function router(opts: RouterOptions): {
           );
         }
         case "state":
+          stateCalls += 1;
+          if (stateCalls === 1 && opts.stateGate !== undefined) {
+            return await opts.stateGate;
+          }
           return ok(undefined, {
             status: 200,
             contentType: "text/plain",
@@ -592,6 +622,46 @@ function router(opts: RouterOptions): {
           if (opts.cancelReply !== undefined) return opts.cancelReply;
           return ok(undefined, { status: 204 });
         case "variables": {
+          const prefix = variablePrefix(request.link.href);
+          if (prefix === "PYVIYA_VARS") {
+            if (opts.variablesValueGate !== undefined) {
+              return await opts.variablesValueGate;
+            }
+            if (opts.variablesValueReply !== undefined) {
+              return opts.variablesValueReply;
+            }
+            const found: Record<string, string> = {
+              ...(opts.variablesSyscc === undefined
+                ? {}
+                : { PYVIYA_VARSCC: opts.variablesSyscc }),
+              ...(opts.variablesValue === undefined
+                ? {}
+                : { PYVIYA_VARS: opts.variablesValue }),
+              ...opts.prefetchValues,
+            };
+            return variableItems(found);
+          }
+          if (prefix === "PYVIYA_IA") {
+            if (opts.inspectReadReply !== undefined) {
+              return opts.inspectReadReply;
+            }
+            const text = inspectText();
+            const answer =
+              text === undefined
+                ? {}
+                : opts.inspectViaFile === true
+                  ? { PYVIYA_IAN: "F" }
+                  : (
+                      opts.inspectChunks ??
+                      ((all: string) => ({ PYVIYA_IAN: "1", PYVIYA_IA0: all }))
+                    )(text);
+            return variableItems({
+              ...(opts.inspectSyscc === undefined
+                ? {}
+                : { PYVIYA_IACC: opts.inspectSyscc }),
+              ...answer,
+            });
+          }
           const name = variableName(request.link.href);
           if (name === "SYSCC") {
             sysccCalls += 1;
@@ -625,27 +695,6 @@ function router(opts: RouterOptions): {
             return opts.startupSyscc === undefined
               ? ok({ count: 0, items: [] })
               : ok({ count: 1, items: [{ name, value: opts.startupSyscc }] });
-          }
-          if (name === "PYVIYA_VARSCC") {
-            return opts.variablesSyscc === undefined
-              ? ok({ count: 0, items: [] })
-              : ok({ count: 1, items: [{ name, value: opts.variablesSyscc }] });
-          }
-          if (name === "PYVIYA_VARS") {
-            if (opts.variablesValueGate !== undefined) {
-              return await opts.variablesValueGate;
-            }
-            if (opts.variablesValueReply !== undefined) {
-              return opts.variablesValueReply;
-            }
-            return opts.variablesValue === undefined
-              ? ok({ count: 0, items: [] })
-              : ok({ count: 1, items: [{ name, value: opts.variablesValue }] });
-          }
-          if (name === "PYVIYA_INSPCC") {
-            return opts.inspectSyscc === undefined
-              ? ok({ count: 0, items: [] })
-              : ok({ count: 1, items: [{ name, value: opts.inspectSyscc }] });
           }
           if (name === "PYVIYA_FLUSHCC") {
             if (opts.flushSysccReply !== undefined) {
@@ -700,19 +749,9 @@ function router(opts: RouterOptions): {
           if (opts.fileContentReply?.[name] !== undefined) {
             return opts.fileContentReply[name];
           }
-          if (
-            name === INSPECT_RESULT_FILE_NAME &&
-            opts.inspectAnswer !== undefined &&
-            lastUpload !== undefined
-          ) {
-            const sent = JSON.parse(
-              new TextDecoder().decode(lastUpload),
-            ) as Record<string, unknown>;
-            return ok(null, {
-              rawBody: new TextEncoder().encode(
-                JSON.stringify(opts.inspectAnswer(sent)),
-              ),
-            });
+          const text = inspectText();
+          if (name === INSPECT_RESULT_FILE_NAME && text !== undefined) {
+            return ok(null, { rawBody: new TextEncoder().encode(text) });
           }
           return ok(null, {
             rawBody: opts.fileContent?.[name] ?? new Uint8Array(),
@@ -732,6 +771,25 @@ function router(opts: RouterOptions): {
     },
   };
   return { client, requests, deletedNames };
+}
+
+/** The prefix a `startsWith` read of `variables` was asking for
+ * (14c-iii). */
+function variablePrefix(href: string): string | undefined {
+  const query = href.split("?")[1];
+  if (query === undefined) return undefined;
+  const filter = new URLSearchParams(query).get("filter");
+  if (filter === null) return undefined;
+  return /^startsWith\(name,'(.*)'\)$/.exec(filter)?.[1];
+}
+
+/** A `variables` collection holding `values`. */
+function variableItems(values: Readonly<Record<string, string>>): Reply {
+  const items = Object.entries(values).map(([name, value]) => ({
+    name,
+    value,
+  }));
+  return ok({ count: items.length, items });
 }
 
 /** The `name` a filtered `variables` read was asking for. */
@@ -4833,7 +4891,7 @@ describe("ProcPythonBackend: a run captures its variables for the Variables view
     return requests.filter(
       (request) =>
         request.link.rel === "variables" &&
-        variableName(request.link.href) === "PYVIYA_VARS",
+        variablePrefix(request.link.href) === "PYVIYA_VARS",
     ).length;
   }
 
@@ -5078,11 +5136,90 @@ describe("ProcPythonBackend: a run captures its variables for the Variables view
     assert.ok(settled.value.succeeded);
     assert.deepEqual(texts(outputs), ["printed\n"]);
     assert.equal(settled.value.variables, undefined);
-    assert.equal(snapshotReads(requests), 0);
+    // One read brings back the step's SYSCC and its snapshot together.
+    assert.equal(snapshotReads(requests), 1);
     assert.match(
       background.join("\n"),
       /the Variables view's snapshot failed \(SYSCC=1012\)/,
     );
+  });
+
+  describe("the values sent back with the snapshot (14c-iii)", () => {
+    const CHILDREN = {
+      kind: "children",
+      trail: ["x"],
+      type: "list",
+      entries: [{ name: "[0]", type: "int", module: "builtins", value: "1" }],
+      omitted: 0,
+    };
+    const SENT = JSON.stringify({
+      format: 1,
+      values: [{ name: "x", result: CHILDREN }],
+    });
+
+    it("reads them in the same request as the snapshot, joined from their chunks", async () => {
+      const background: string[] = [];
+      const cut = 20;
+      const { client, requests } = router({
+        syscc: "0",
+        variablesSyscc: "0",
+        variablesValue: SNAPSHOT,
+        prefetchValues: {
+          PYVIYA_VARSPN: "2",
+          PYVIYA_VARSP0: SENT.slice(0, cut),
+          PYVIYA_VARSP1: SENT.slice(cut),
+        },
+        logLines: [VARIABLES_BOUNDARY],
+      });
+      const backend = backendWith(client, background);
+      await backend.connect();
+
+      const { settled } = await run(backend, SCRIPT);
+
+      assert.ok(settled.ok);
+      assert.deepEqual(settled.value.variables?.values, [
+        { name: "x", result: CHILDREN },
+      ]);
+      assert.equal(snapshotReads(requests), 1);
+      assert.deepEqual(background, []);
+    });
+
+    it("returns the snapshot without them when none were sent", async () => {
+      const { client } = router({
+        syscc: "0",
+        variablesSyscc: "0",
+        variablesValue: SNAPSHOT,
+        logLines: [VARIABLES_BOUNDARY],
+      });
+      const backend = backendWith(client);
+      await backend.connect();
+
+      const { settled } = await run(backend, SCRIPT);
+
+      assert.ok(settled.ok);
+      assert.equal(settled.value.variables?.variables.length, 2);
+      assert.equal(settled.value.variables.values, undefined);
+    });
+
+    it("logs values out of shape and still returns the snapshot", async () => {
+      const background: string[] = [];
+      const { client } = router({
+        syscc: "0",
+        variablesSyscc: "0",
+        variablesValue: SNAPSHOT,
+        prefetchValues: { PYVIYA_VARSPN: "1", PYVIYA_VARSP0: '{"format":1}' },
+        logLines: [VARIABLES_BOUNDARY],
+      });
+      const backend = backendWith(client, background);
+      await backend.connect();
+
+      const { settled } = await run(backend, SCRIPT);
+
+      assert.ok(settled.ok);
+      assert.equal(settled.value.variables?.variables.length, 2);
+      assert.equal(settled.value.variables.values, undefined);
+      assert.match(background.join("\n"), /opens with a job of its own/);
+    });
   });
 
   it("logs a failed read and returns no snapshot", async () => {
@@ -5213,24 +5350,23 @@ describe("ProcPythonBackend: a run captures its variables for the Variables view
   });
 });
 
-describe("ProcPythonBackend: inspecting a variable (14c-ii)", () => {
+describe("ProcPythonBackend: inspecting a variable (14c-ii, 14c-iii's transport)", () => {
   const REQUEST = {
     kind: "children",
     path: { name: "d", steps: [1] },
   } as const;
   const LISTED = [{ name: INSPECT_RESULT_FILE_NAME, size: 200 }];
+  const ANSWER = {
+    kind: "children",
+    trail: ["d", "'b'"],
+    type: "list",
+    entries: [{ name: "[0]", type: "int", module: "builtins", value: "1" }],
+    omitted: 0,
+  } as const;
 
-  /** The helper's answer to whatever request was uploaded last. */
+  /** The helper's answer to the request the last job carried. */
   function children(sent: Record<string, unknown>): unknown {
-    return {
-      format: 1,
-      id: sent.id,
-      kind: "children",
-      trail: ["d", "'b'"],
-      type: "list",
-      entries: [{ name: "[0]", type: "int", module: "builtins", value: "1" }],
-      omitted: 0,
-    };
+    return { format: 1, id: sent.id, ...ANSWER };
   }
 
   function backendWith(
@@ -5253,9 +5389,7 @@ describe("ProcPythonBackend: inspecting a variable (14c-ii)", () => {
     return requests.some(
       (request) =>
         (request.link.rel === "assign" &&
-          [INSPECT_FILEREF_NAME, INSPECT_REQUEST_FILEREF_NAME].includes(
-            (request.body as { name: string }).name,
-          )) ||
+          (request.body as { name: string }).name === INSPECT_FILEREF_NAME) ||
         (request.link.rel === "execute" &&
           (request.body as { code: string[] }).code.includes(
             INSPECT_STEP[0] ?? "",
@@ -5267,6 +5401,26 @@ describe("ProcPythonBackend: inspecting a variable (14c-ii)", () => {
     return requests
       .filter((request) => request.link.rel === "upload")
       .map((request) => new TextDecoder().decode(request.rawBody));
+  }
+
+  /** The request each job carried in its `variables`, decoded. */
+  function carried(
+    requests: readonly ComputeRequest[],
+  ): Record<string, unknown>[] {
+    return requests
+      .filter((request) => request.link.rel === "execute")
+      .map((request) => {
+        const value = (request.body as { variables?: Record<string, string> })
+          .variables?.[INSPECT_REQUEST_NAME];
+        assert.ok(value !== undefined, "the job carried no request");
+        return JSON.parse(
+          Buffer.from(value, "base64").toString("utf8"),
+        ) as Record<string, unknown>;
+      });
+  }
+
+  function rels(requests: readonly ComputeRequest[], rel: string): number {
+    return requests.filter((request) => request.link.rel === rel).length;
   }
 
   it("refuses before connect()", async () => {
@@ -5317,12 +5471,11 @@ describe("ProcPythonBackend: inspecting a variable (14c-ii)", () => {
     assert.equal(requests.length, 0);
   });
 
-  it("uploads the helper once and each request, runs the step, reads and deletes the answer", async () => {
+  it("uploads the helper once, carries each request in its job, waits on the job's state, and reads the answer in one request", async () => {
     const submission = guard();
-    const { client, requests, deletedNames } = router({
+    const { client, requests } = router({
       syscc: "0",
       inspectSyscc: "0",
-      filesBefore: LISTED,
       inspectAnswer: children,
     });
     const backend = backendWith(client, [], submission);
@@ -5335,68 +5488,152 @@ describe("ProcPythonBackend: inspecting a variable (14c-ii)", () => {
     });
 
     assert.ok(first.ok);
-    assert.deepEqual(first.value, {
-      kind: "children",
-      trail: ["d", "'b'"],
-      type: "list",
-      entries: [{ name: "[0]", type: "int", module: "builtins", value: "1" }],
-      omitted: 0,
-    });
+    assert.deepEqual(first.value, ANSWER);
     assert.ok(second.ok);
 
     const assigned = requests
       .filter((request) => request.link.rel === "assign")
       .map((request) => (request.body as { name: string }).name);
-    assert.deepEqual(assigned, [
-      INSPECT_FILEREF_NAME,
-      INSPECT_REQUEST_FILEREF_NAME,
+    assert.deepEqual(assigned, [INSPECT_FILEREF_NAME]);
+    assert.deepEqual(uploads(requests), [
+      new TextDecoder().decode(INSPECT_BYTES),
     ]);
-    const sent = uploads(requests);
-    assert.equal(sent.length, 3);
-    assert.equal(sent[0], new TextDecoder().decode(INSPECT_BYTES));
-    const request = JSON.parse(sent[1] ?? "") as Record<string, unknown>;
+
+    const [one, two] = carried(requests);
+    assert.ok(one !== undefined && two !== undefined);
     assert.deepEqual(
-      { kind: request.kind, path: request.path },
+      { kind: one.kind, path: one.path },
       { kind: REQUEST.kind, path: REQUEST.path },
     );
-    assert.equal(typeof request.id, "string");
-    assert.notEqual(
-      (JSON.parse(sent[2] ?? "") as { id: unknown }).id,
-      request.id,
-    );
+    assert.equal(typeof one.id, "string");
+    assert.equal(two.kind, "frame");
+    assert.notEqual(two.id, one.id);
 
     assert.deepEqual(jobCodes(requests), [
       [...SYNTAX_CHECK_RECOVERY, ...INSPECT_STEP],
       [...SYNTAX_CHECK_RECOVERY, ...INSPECT_STEP],
     ]);
-    assert.deepEqual(deletedNames, [
-      INSPECT_RESULT_FILE_NAME,
-      INSPECT_RESULT_FILE_NAME,
-    ]);
+    // Finding 14.17: the end is a long poll on the job's state, sent with
+    // the create response's ETag; the log is never read on success.
+    const states = requests.filter((request) => request.link.rel === "state");
+    assert.equal(states.length, 2);
+    for (const state of states) {
+      assert.equal(state.ifNoneMatch, '"job-v1"');
+      assert.match(state.link.href, /[?&]wait=5(&|$)/);
+    }
+    assert.equal(rels(requests, "log"), 0);
+    assert.equal(rels(requests, "variables"), 2);
+    assert.equal(rels(requests, "getFile"), 0);
     assert.deepEqual(submission.calls, ["start", "end", "start", "end"]);
     assert.equal(backend.busy, false);
   });
 
-  it("finds the request fileref a reattached session already holds", async () => {
+  it("finds the helper's fileref a reattached session already holds", async () => {
     const { client, requests } = router({
       syscc: "0",
       inspectSyscc: "0",
-      filesBefore: LISTED,
       inspectAnswer: children,
-      heldFilerefs: [INSPECT_FILEREF_NAME, INSPECT_REQUEST_FILEREF_NAME],
+      heldFilerefs: [INSPECT_FILEREF_NAME],
     });
     const backend = backendWith(client, [], guard(), sessionWithFilerefList());
     await backend.connect();
     const result = await backend.inspect(REQUEST);
     assert.ok(result.ok, result.ok ? "" : result.reason);
-    assert.equal(uploads(requests).length, 2);
+    assert.equal(uploads(requests).length, 1);
+  });
+
+  it("joins an answer the helper left in several chunks", async () => {
+    const { client } = router({
+      syscc: "0",
+      inspectSyscc: "0",
+      inspectAnswer: children,
+      inspectChunks: (text) => ({
+        PYVIYA_IAN: "3",
+        PYVIYA_IA0: text.slice(0, 10),
+        PYVIYA_IA1: text.slice(10, 30),
+        PYVIYA_IA2: text.slice(30),
+      }),
+    });
+    const backend = backendWith(client);
+    await backend.connect();
+    const result = await backend.inspect(REQUEST);
+    assert.ok(result.ok, result.ok ? "" : result.reason);
+    assert.deepEqual(result.value, ANSWER);
+  });
+
+  it("reads an answer too large for its chunks from the file the helper wrote, then deletes it", async () => {
+    const { client, requests, deletedNames } = router({
+      syscc: "0",
+      inspectSyscc: "0",
+      inspectAnswer: children,
+      inspectViaFile: true,
+      filesBefore: LISTED,
+    });
+    const backend = backendWith(client);
+    await backend.connect();
+    const result = await backend.inspect(REQUEST);
+    assert.ok(result.ok, result.ok ? "" : result.reason);
+    assert.deepEqual(result.value, ANSWER);
+    assert.equal(rels(requests, "getFile"), 1);
+    assert.deepEqual(deletedNames, [INSPECT_RESULT_FILE_NAME]);
+  });
+
+  it("reports a file answer whose file is not there", async () => {
+    const { client } = router({
+      syscc: "0",
+      inspectSyscc: "0",
+      inspectAnswer: children,
+      inspectViaFile: true,
+    });
+    const backend = backendWith(client);
+    await backend.connect();
+    const result = await backend.inspect(REQUEST);
+    assert.ok(!result.ok);
+    assert.equal(result.problem.code, "backend-failed");
+    assert.match(result.reason, /left no "pyviya_inspect\.json" file/);
+  });
+
+  it("reports a file answer past the size limit without fetching it", async () => {
+    const { client, requests } = router({
+      syscc: "0",
+      inspectSyscc: "0",
+      inspectAnswer: children,
+      inspectViaFile: true,
+      filesBefore: [{ name: INSPECT_RESULT_FILE_NAME, size: 11 * 1024 ** 2 }],
+    });
+    const backend = backendWith(client);
+    await backend.connect();
+    const result = await backend.inspect(REQUEST);
+    assert.ok(!result.ok);
+    assert.match(result.reason, /larger than/);
+    assert.equal(rels(requests, "getFile"), 0);
+  });
+
+  it("logs a failed delete of a file answer but still returns it", async () => {
+    const background: string[] = [];
+    const { client } = router({
+      syscc: "0",
+      inspectSyscc: "0",
+      inspectAnswer: children,
+      inspectViaFile: true,
+      filesBefore: LISTED,
+      deleteFails: [INSPECT_RESULT_FILE_NAME],
+    });
+    const backend = backendWith(client, background);
+    await backend.connect();
+    const result = await backend.inspect(REQUEST);
+    assert.ok(result.ok);
+    assert.ok(
+      background.some((entry) =>
+        entry.includes(`could not delete the inspection's file`),
+      ),
+    );
   });
 
   it("refuses an answer to another request, which an earlier inspection may have left", async () => {
     const { client } = router({
       syscc: "0",
       inspectSyscc: "0",
-      filesBefore: LISTED,
       inspectAnswer: (sent) => ({ ...(children(sent) as object), id: "old" }),
     });
     const backend = backendWith(client);
@@ -5412,8 +5649,10 @@ describe("ProcPythonBackend: inspecting a variable (14c-ii)", () => {
     const { client, requests } = router({
       syscc: "0",
       inspectSyscc: "1012",
-      logLines: [line("NameError: boom")],
-      filesBefore: LISTED,
+      logLines: [
+        line("Traceback (most recent call last):"),
+        line("NameError: boom"),
+      ],
       inspectAnswer: children,
     });
     const backend = backendWith(client, background);
@@ -5425,9 +5664,10 @@ describe("ProcPythonBackend: inspecting a variable (14c-ii)", () => {
       background.some((entry) => entry.includes("NameError: boom")),
       background.join("\n"),
     );
-    assert.ok(!requests.some((request) => request.link.rel === "getFile"));
+    assert.equal(rels(requests, "log"), 1);
+    assert.equal(rels(requests, "getFile"), 0);
 
-    // The user's code may have cleared the filerefs: the next inspection
+    // The user's code may have cleared the fileref: the next inspection
     // sends the helper again.
     await backend.inspect(REQUEST);
     const helper = new TextDecoder().decode(INSPECT_BYTES);
@@ -5441,76 +5681,37 @@ describe("ProcPythonBackend: inspecting a variable (14c-ii)", () => {
     const result = await backend.inspect(REQUEST);
     assert.ok(!result.ok);
     assert.equal(result.problem.code, "backend-failed");
-    assert.match(result.reason, /left no "pyviya_inspect\.json" file/);
+    assert.match(result.reason, /left no answer/);
   });
 
-  it("reports an answer past the size limit without fetching it", async () => {
-    const { client, requests } = router({
+  it("reports a failed read of the answer", async () => {
+    const { client } = router({
       syscc: "0",
-      inspectSyscc: "0",
-      filesBefore: [{ name: INSPECT_RESULT_FILE_NAME, size: 11 * 1024 ** 2 }],
-      inspectAnswer: children,
+      inspectReadReply: rejected(
+        "compute-rejected",
+        "500 Internal Server Error",
+      ),
     });
     const backend = backendWith(client);
     await backend.connect();
     const result = await backend.inspect(REQUEST);
     assert.ok(!result.ok);
-    assert.match(result.reason, /larger than/);
-    assert.ok(!requests.some((request) => request.link.rel === "getFile"));
+    assert.notEqual(result.problem.code, "cancelled");
+    assert.equal(backend.busy, false);
   });
 
-  it("logs a failed delete but still returns the answer", async () => {
-    const background: string[] = [];
-    const { client } = router({
-      syscc: "0",
-      inspectSyscc: "0",
-      filesBefore: LISTED,
-      inspectAnswer: children,
-      deleteFails: [INSPECT_RESULT_FILE_NAME],
-    });
-    const backend = backendWith(client, background);
+  it("refuses a request too long for a job to carry, before submitting it", async () => {
+    const { client, requests } = router({ syscc: "0", inspectSyscc: "0" });
+    const backend = backendWith(client);
     await backend.connect();
-    const result = await backend.inspect(REQUEST);
-    assert.ok(result.ok);
-    assert.ok(
-      background.some((entry) =>
-        entry.includes(`could not delete the inspection's file`),
-      ),
-    );
-  });
-
-  it("assigns the request fileref again after a write to it fails", async () => {
-    const { client, requests } = router({
-      syscc: "0",
-      inspectSyscc: "0",
-      filesBefore: LISTED,
-      inspectAnswer: children,
+    const result = await backend.inspect({
+      kind: "children",
+      path: { name: "x".repeat(50_000), steps: [] },
     });
-    let failNextWrite = false;
-    const flaky: ComputeClient = {
-      send: (request) => {
-        if (request.link.rel === "upload" && failNextWrite) {
-          failNextWrite = false;
-          return Promise.resolve(
-            rejected("compute-rejected", "500 Internal Server Error"),
-          );
-        }
-        return client.send(request);
-      },
-    };
-    const backend = backendWith(flaky);
-    await backend.connect();
-    assert.ok((await backend.inspect(REQUEST)).ok);
-    failNextWrite = true;
-    assert.ok(!(await backend.inspect(REQUEST)).ok);
-    assert.ok((await backend.inspect(REQUEST)).ok);
-    const assignedRequestFileref = requests.filter(
-      (request) =>
-        request.link.rel === "assign" &&
-        (request.body as { name: string }).name ===
-          INSPECT_REQUEST_FILEREF_NAME,
-    );
-    assert.equal(assignedRequestFileref.length, 2);
+    assert.ok(!result.ok);
+    assert.equal(result.problem.code, "backend-failed");
+    assert.match(result.reason, /past the 60000 a job can carry/);
+    assert.equal(rels(requests, "execute"), 0);
   });
 
   it("stops when the caller's signal aborts mid-job, and tells the job to stop", async () => {
@@ -5518,26 +5719,29 @@ describe("ProcPythonBackend: inspecting a variable (14c-ii)", () => {
     const { client, requests } = router({
       syscc: "0",
       inspectSyscc: "0",
-      logGate: gate.promise,
-      filesBefore: LISTED,
+      stateGate: gate.promise,
       inspectAnswer: children,
     });
     const backend = backendWith(client);
     await backend.connect();
     const controller = new AbortController();
     const pending = backend.inspect(REQUEST, controller.signal);
-    await flush();
+    for (let tick = 0; tick < 200 && rels(requests, "state") === 0; tick += 1) {
+      await flush();
+    }
     controller.abort();
     gate.resolve(
-      ok(
-        { count: 0, items: [] },
-        { contentType: "application/vnd.sas.collection+json" },
-      ),
+      ok(undefined, {
+        contentType: "text/plain",
+        text: "canceled",
+        body: undefined,
+      }),
     );
     const result = await pending;
     assert.ok(!result.ok);
     assert.equal(result.problem.code, "cancelled");
     assert.ok(requests.some((request) => request.link.rel === "cancel"));
+    assert.equal(rels(requests, "variables"), 0);
     assert.equal(backend.busy, false);
   });
 });

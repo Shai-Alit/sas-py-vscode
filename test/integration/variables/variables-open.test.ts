@@ -15,7 +15,11 @@ import {
   ContainerPanels,
   type ContainerWebviewPanel,
 } from "../../../src/variables/containerPanel";
-import { FrameTableSource } from "../../../src/variables/frameSource";
+import {
+  FIRST_ROWS,
+  FrameTableSource,
+} from "../../../src/variables/frameSource";
+import { SummaryTableSource } from "../../../src/variables/summarySource";
 import { type VariableInspector } from "../../../src/variables/model";
 import { type ShowMessage } from "../../../src/variables/webviewModel";
 
@@ -315,6 +319,35 @@ describe("variables/containerPanel (14c-ii)", () => {
     none.panels.dispose();
   });
 
+  it("names each tab to the right-click menu, and finds its rows again (14c-iii)", async () => {
+    const { panels, fake } = setup();
+    await panels.open(SURFACE, { name: "d", steps: [] });
+    await fake.send({ type: "ready" });
+    const scope = fake.last().scope;
+    assert.match(scope, /^tab:\d+$/);
+    assert.notEqual(scope, "sidebar");
+
+    assert.deepEqual(panels.rowAt(scope, "1"), {
+      surface: SURFACE,
+      path: { name: "d", steps: [1] },
+      entry: {
+        name: "'frame'",
+        type: "DataFrame",
+        module: "pandas",
+        shape: [2, 2],
+      },
+      title: "d › 'frame'",
+      current: true,
+    });
+    assert.equal(panels.rowAt(scope, "9"), undefined);
+    assert.equal(panels.rowAt("tab:999", "1"), undefined);
+
+    // After a run, positions may lead elsewhere until Refresh.
+    panels.markStale(SURFACE);
+    assert.equal(panels.rowAt(scope, "1")?.current, false);
+    panels.dispose();
+  });
+
   it("names an empty container", async () => {
     const { panels, fake } = setup(
       scripted(() => ({
@@ -514,5 +547,170 @@ describe("variables/frameSource (14c-ii)", () => {
     const two = source(tree, { name: "d", steps: [2] }).source;
     assert.notEqual(one.key, two.key);
     assert.equal(one.logPrefix, "Variables");
+  });
+});
+
+describe("variables/frameSource: first rows (14c-iii)", () => {
+  const FRAME: InspectResult = {
+    kind: "frame",
+    trail: ["df"],
+    type: "DataFrame",
+    columns: [
+      { field: "i0", label: "", dtype: "int64", numeric: true },
+      { field: "c0", label: "name", dtype: "str", numeric: false },
+    ],
+    rowCount: 300,
+    signature: "sig-1",
+    firstRows: [
+      [0, "a"],
+      [1, "b"],
+    ],
+  };
+
+  it("asks for the first rows with the frame, and serves a window they cover with no job", async () => {
+    const inspector = scripted((request) =>
+      request.kind === "frame"
+        ? { ok: true, value: FRAME }
+        : { ok: true, value: { kind: "rows", rows: [[5, "f"]], count: 300 } },
+    );
+    const frame = new FrameTableSource(
+      SURFACE,
+      { name: "df", steps: [] },
+      "df",
+      () => inspector,
+    );
+    assert.deepEqual(await frame.open(), {
+      ok: true,
+      value: { rowCount: 300 },
+    });
+    assert.deepEqual(inspector.requests, [
+      { kind: "frame", path: { name: "df", steps: [] }, firstRows: FIRST_ROWS },
+    ]);
+
+    assert.deepEqual(await frame.getRows({ start: 0, limit: 2 }, [], ""), {
+      ok: true,
+      value: { rows: [{ cells: [0, "a"] }, { cells: [1, "b"] }], count: 300 },
+    });
+    assert.equal(inspector.requests.length, 1);
+
+    // Past them, or sorted, the session pages as before.
+    await frame.getRows({ start: 0, limit: 100 }, [], "");
+    await frame.getRows(
+      { start: 0, limit: 2 },
+      [{ key: "c0", direction: "ascending" }],
+      "",
+    );
+    assert.deepEqual(
+      inspector.requests.slice(1).map((request) => request.kind),
+      ["rows", "rows"],
+    );
+    await frame.close();
+  });
+});
+
+describe("variables/summarySource (14c-iii)", () => {
+  const PATH = { name: "d", steps: [1] };
+  const SUMMARY: InspectResult = {
+    kind: "summary",
+    trail: ["d", "'frame'"],
+    type: "DataFrame",
+    rowCount: 2,
+    columns: [
+      {
+        field: "c0",
+        label: "price",
+        dtype: "float64",
+        count: 2,
+        nulls: 0,
+        min: 1,
+        max: 2,
+        mean: 1.5,
+        std: 0.7,
+      },
+      {
+        field: "c1",
+        label: "name",
+        dtype: "object",
+        count: 1,
+        nulls: 1,
+        unique: 1,
+        top: "a",
+      },
+    ],
+    omitted: 0,
+  };
+
+  it("summarises the frame in one inspection, then filters and sorts what it holds", async () => {
+    const inspector = scripted(() => ({ ok: true, value: SUMMARY }));
+    const summary = new SummaryTableSource(
+      SURFACE,
+      PATH,
+      "d › 'frame'",
+      () => inspector,
+    );
+    assert.match(summary.title, /d › 'frame'/);
+    assert.match(summary.title, /column summary/);
+
+    assert.deepEqual(await summary.open(), {
+      ok: true,
+      value: { rowCount: 2 },
+    });
+    assert.deepEqual(inspector.requests, [{ kind: "summary", path: PATH }]);
+
+    const columns = await summary.getColumns();
+    assert.ok(columns.ok);
+    assert.equal(columns.value[0]?.label, "Column");
+    assert.equal(columns.value.length, 11);
+
+    const filtered = await summary.getRows({ start: 0, limit: 10 }, [], "NAM");
+    assert.ok(filtered.ok);
+    assert.deepEqual(
+      filtered.value.rows.map((row) => row.cells[0]),
+      ["name"],
+    );
+    const sorted = await summary.getRows(
+      { start: 0, limit: 10 },
+      [{ key: "nulls", direction: "descending" }],
+      "",
+    );
+    assert.ok(sorted.ok);
+    assert.deepEqual(
+      sorted.value.rows.map((row) => row.cells[0]),
+      ["name", "price"],
+    );
+    assert.equal(inspector.requests.length, 1);
+    await summary.close();
+  });
+
+  it("says why when no session holds the frame, the job fails, or the value is not a frame", async () => {
+    const gone = await new SummaryTableSource(
+      SURFACE,
+      PATH,
+      "t",
+      () => undefined,
+    ).open();
+    assert.ok(!gone.ok);
+    assert.match(gone.message, /no longer in use/);
+
+    const failed = await new SummaryTableSource(SURFACE, PATH, "t", () =>
+      scripted(() =>
+        fail({ code: "busy", running: "r1" }, "inspecting a variable"),
+      ),
+    ).open();
+    assert.ok(!failed.ok);
+
+    const refused = await new SummaryTableSource(SURFACE, PATH, "t", () =>
+      scripted(() => ({
+        ok: true,
+        value: { kind: "error", reason: "not-frame" },
+      })),
+    ).open();
+    assert.ok(!refused.ok);
+  });
+
+  it("keys a summary apart from the frame's own tab", () => {
+    const summary = new SummaryTableSource(SURFACE, PATH, "t", () => undefined);
+    const frame = new FrameTableSource(SURFACE, PATH, "t", () => undefined);
+    assert.notEqual(summary.key, frame.key);
   });
 });

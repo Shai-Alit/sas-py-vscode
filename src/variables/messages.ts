@@ -21,6 +21,10 @@ export function gridText(): GridText {
     value: vscode.l10n.t("Value"),
     openHint: vscode.l10n.t("Double-click to open"),
     refresh: vscode.l10n.t("Refresh"),
+    filter: vscode.l10n.t("Filter by name"),
+    hidePrivate: vscode.l10n.t("Hide _private names"),
+    hideCallables: vscode.l10n.t("Hide functions and classes"),
+    shownOf: vscode.l10n.t("{0} of {1}"),
   };
 }
 

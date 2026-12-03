@@ -8,6 +8,8 @@ variables your last run left in the interpreter on SAS Viya: each one's
 name, type, size and a short value. It refreshes by itself every time you
 run code. Click a column's heading to sort by it, and double-click a list,
 dict or DataFrame to look inside it (see [Opening a variable](#opening-a-variable)).
+Type in the box above the table to find a variable by name, and
+right-click a row to copy it (see [Finding and copying](#finding-and-copying)).
 
 ## Which variables it shows
 
@@ -55,6 +57,25 @@ something. A DataFrame shows its shape and size, never its contents.
   long name, say) is left out on its own, and the names after it are still
   listed.
 
+## Finding and copying
+
+- **Filter by name.** Type part of a name in the box above the table. Only
+  names containing it are listed, whatever their case, and the count of
+  those shown appears beside the box, such as *3 of 41*. A container's tab
+  has the same box.
+- **Hide what you don't need.** In the sidebar, **Hide \_private names**
+  hides names starting with `_`, and **Hide functions and classes** hides
+  the functions and classes you defined or imported by name. Your choices
+  are kept, for every workspace, until you change them.
+- **Right-click a row** for **Copy Name** and **Copy Value**. Copy Value
+  copies the short value the row shows, so it is only offered on a row
+  that shows one. On a DataFrame or Series, **Show Column Summary** opens
+  one row per column in the data viewer: its dtype, how many values are
+  present and missing, and, where it applies, the minimum, maximum, mean,
+  standard deviation, number of distinct values and the most frequent one.
+  A column of other objects gets its counts only, since anything more
+  would call your own code.
+
 ## Opening a variable
 
 Double-click a row, or select it and press Enter:
@@ -78,9 +99,17 @@ Double-click a row, or select it and press Enter:
 
 Other values, and arrays with three or more dimensions, do not open.
 
-Opening a variable runs a small job in the same session your code ran in,
-so it sees exactly what the run left. It never copies your data into a SAS
-table. Each open, each level and each page of rows takes a second or two.
+Opening a variable reads it from the same session your code ran in, so it
+sees exactly what the run left. It never copies your data into a SAS
+table.
+
+Small values come back with the run itself: a list, dict, tuple or set
+of modest size, and the first 100 rows of a small DataFrame. These open
+at once. Anything else is read by a small job when you open it, which
+takes about a second, and a DataFrame opens with its first 200 rows in
+that one job. Whatever has been opened is remembered until the next run,
+so going back up a level, reopening a tab or repeating a sort or filter is
+immediate.
 
 Opening never calls your own objects' methods, the same as the list. An
 item that is one of your objects is shown by its type name, such as
@@ -136,8 +165,11 @@ empties every list, since the next run will be on another session.
 
 ## What it costs
 
-Listing the variables takes a few milliseconds inside Python at the end of
-each run, and two small requests to SAS Viya once the run ends. Opening a
-variable, a level of it, or a page of a DataFrame is a job of its own:
-about half a second for the job and a second more to read its answer, and
-on a million-row DataFrame about two seconds a page, sorted or not.
+Listing the variables, and sending back the small values described
+above, takes a few milliseconds inside Python at the end of each run (at
+most 50 ms on the values), and one request to SAS Viya once the run ends.
+Opening anything that did not come back with the run is a job of its own,
+about a second, plus the sort on a large DataFrame (a few tenths of a
+second on a million rows). An answer too large for SAS macro variables
+(over about 600 KB, such as a page of very wide rows) is read as a file,
+which adds about a second.

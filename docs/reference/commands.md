@@ -66,6 +66,9 @@ under their category.
 | Table Properties | `Python on Viya: Table Properties` | `pythonOnViya.showTableProperties` | SAS Libraries |
 | Export to CSV | `Python on Viya: Export to CSV` | `pythonOnViya.exportTableToCsv` | SAS Libraries |
 | Open Table | `Python on Viya: Open Table` | `pythonOnViya.openCasTable` | CAS |
+| Copy Name | `Python on Viya: Copy Name` | `pythonOnViya.variables.copyName` | — |
+| Copy Value | `Python on Viya: Copy Value` | `pythonOnViya.variables.copyValue` | — |
+| Show Column Summary | `Python on Viya: Show Column Summary` | `pythonOnViya.variables.showSummary` | — |
 | Table Properties | `Python on Viya: Table Properties` | `pythonOnViya.showCasTableProperties` | CAS |
 | Export to CSV | `Python on Viya: Export to CSV` | `pythonOnViya.exportCasTableToCsv` | CAS |
 

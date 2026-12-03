@@ -11,7 +11,12 @@ import {
 } from "../../src/compute/client";
 import { type Link } from "../../src/wire/links";
 import { type ComputeSession } from "../../src/compute/session";
-import { readVariable, VARIABLES_REL } from "../../src/compute/variables";
+import {
+  MAX_PREFIX_VARIABLES,
+  readVariable,
+  readVariables,
+  VARIABLES_REL,
+} from "../../src/compute/variables";
 
 /**
  * Reading one session variable — the read `SYSCC` needs (ADR-0014), and
@@ -222,5 +227,66 @@ describe("readVariable", () => {
 
     assert.ok(!result.ok);
     assert.equal(result.problem.code, "session-gone");
+  });
+});
+
+describe("readVariables (14c-iii)", () => {
+  it("reads every variable whose name starts with the prefix in one request (Finding 14.17)", async () => {
+    const scripted = fake(
+      ok({
+        count: 3,
+        items: [
+          { name: "PYVIYA_IAN", value: "1" },
+          { name: "PYVIYA_IA0", value: '{"a": 1}' },
+          { name: "OTHER", value: "not ours" },
+          { name: "PYVIYA_IACC" },
+        ],
+      }),
+    );
+
+    const result = await readVariables(scripted.client, session(), "PYVIYA_IA");
+
+    assert.ok(result.ok);
+    assert.deepEqual(
+      [...result.value],
+      [
+        ["PYVIYA_IAN", "1"],
+        ["PYVIYA_IA0", '{"a": 1}'],
+      ],
+    );
+    assert.equal(scripted.requests.length, 1);
+    const [href = "", query = ""] = (
+      scripted.requests[0]?.link.href ?? ""
+    ).split("?");
+    assert.equal(href, VARIABLES_PATH);
+    const parameters = new URLSearchParams(query);
+    assert.equal(parameters.get("filter"), "startsWith(name,'PYVIYA_IA')");
+    assert.equal(parameters.get("limit"), String(MAX_PREFIX_VARIABLES));
+  });
+
+  it("fails on a reply with no items, a failed read, or no variables link", async () => {
+    const shapeless = await readVariables(
+      fake(ok({ count: 0 })).client,
+      session(),
+      "P",
+    );
+    assert.ok(!shapeless.ok);
+    assert.equal(shapeless.problem.code, "response-malformed");
+    const failed = await readVariables(
+      fake({
+        ok: false,
+        reason: "gone",
+        problem: { code: "compute-rejected", error: { status: 404 } },
+      }).client,
+      session(),
+      "P",
+    );
+    assert.ok(!failed.ok);
+    const unlinked = await readVariables(
+      fake(ok({ items: [] })).client,
+      session([]),
+      "P",
+    );
+    assert.ok(!unlinked.ok);
   });
 });

@@ -4,9 +4,12 @@
 import assert from "node:assert/strict";
 
 import { type VariablesSnapshot } from "../../src/backend/variablesSnapshot";
+import { CachingInspector } from "../../src/variables/inspectCache";
 import {
   ended,
   formatBytes,
+  isCallable,
+  isPrivate,
   noteFor,
   openKind,
   rowFor,
@@ -78,11 +81,39 @@ describe("variables/model", () => {
       const first = inspector();
       const second = inspector();
       const state = ended(undefined, SNAPSHOT, first);
-      assert.equal(state.inspector, first);
-      assert.equal(started(state).inspector, first);
-      assert.equal(ended(started(state), undefined).inspector, first);
-      assert.equal(ended(started(state), undefined, second).inspector, second);
-      assert.equal(ended(state, LATER, second).inspector, second);
+      assert.equal(state.inspector?.backend, first);
+      assert.equal(started(state).inspector, state.inspector);
+      assert.equal(ended(started(state), undefined).inspector?.backend, first);
+      assert.equal(
+        ended(started(state), undefined, second).inspector?.backend,
+        second,
+      );
+      assert.equal(ended(state, LATER, second).inspector?.backend, second);
+    });
+
+    it("starts each run's namespace with a fresh cache, seeded with the values it sent back (14c-iii)", () => {
+      const backend = inspector();
+      const path = { name: "x", steps: [] };
+      const first = ended(undefined, SNAPSHOT, backend);
+      const second = ended(started(first), {
+        ...SNAPSHOT,
+        values: [
+          {
+            name: "x",
+            result: {
+              kind: "children",
+              trail: ["x"],
+              type: "list",
+              entries: [],
+              omitted: 0,
+            },
+          },
+        ],
+      });
+      assert.ok(second.inspector instanceof CachingInspector);
+      assert.notEqual(second.inspector, first.inspector);
+      assert.equal(first.inspector?.has({ kind: "children", path }), false);
+      assert.equal(second.inspector.has({ kind: "children", path }), true);
     });
 
     it("notes names that did not fit, and an empty namespace", () => {
@@ -249,5 +280,33 @@ describe("variables/model", () => {
       assert.equal(formatBytes(3 * 1024 ** 3), "3.0 GiB");
       assert.equal(formatBytes(2 * 1024 ** 5), "2048.0 TiB");
     });
+  });
+});
+
+describe("variables/model: the sidebar's hide options (14c-iii)", () => {
+  it("counts functions and classes, built-in or not, as callables", () => {
+    for (const [module, type] of [
+      ["builtins", "function"],
+      ["builtins", "builtin_function_or_method"],
+      ["builtins", "type"],
+      ["functools", "partial"],
+      ["abc", "ABCMeta"],
+      ["enum", "EnumType"],
+    ] as const) {
+      assert.ok(isCallable({ name: "f", type, module }), `${module}.${type}`);
+    }
+    for (const [module, type] of [
+      ["builtins", "int"],
+      ["pandas.core.frame", "DataFrame"],
+      ["mymodule", "function"],
+    ] as const) {
+      assert.ok(!isCallable({ name: "v", type, module }), `${module}.${type}`);
+    }
+  });
+
+  it("counts a name starting with an underscore as private", () => {
+    assert.ok(isPrivate("_x"));
+    assert.ok(isPrivate("__dunder__"));
+    assert.ok(!isPrivate("x_"));
   });
 });

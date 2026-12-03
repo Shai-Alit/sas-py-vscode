@@ -3,7 +3,7 @@
 
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
@@ -11,16 +11,24 @@ import {
   type InspectRequest,
   type InspectResult,
 } from "../../../src/backend/backend";
+import { answerText } from "../../../src/backend/helperProtocol";
 import {
   encodeInspectRequest,
+  INSPECT_ANSWER_PREFIX,
   INSPECT_BYTES,
   INSPECT_RESULT_FILE_NAME,
+  MAX_ANSWER_CHUNKS,
   parseInspectResult,
 } from "../../../src/backend/variableInspect";
 
 /**
  * Runs the inspect helper (14c-ii) under a local Python 3, with a stand-in
- * `SAS` object, to check what it does rather than what its source says. The
+ * `SAS` object, to check what it does rather than what its source says.
+ * The stand-in answers `symget` for the request (base64, as a job's
+ * `variables` carry it) and the helper fileref's path, padded with blanks
+ * as SAS pads them, and records each `symput`: the answer is read back from
+ * those as the backend reads them (14c-iii), or from the file the helper
+ * writes when it is too large for them. The
  * unit tier does no I/O, so this lives here. It skips when no Python 3 is on
  * the PATH, and its pandas cases skip when pandas is not installed.
  *
@@ -32,12 +40,15 @@ import {
 const PRELUDE = `
 import json, sys
 calls = []
+macros = {}
 class _FakeSAS:
-    def __init__(self, path):
-        self.path = path
+    def __init__(self, request, path):
+        self.values = {"PYVIYA_IRQ": request, "PYVIYA_IPATH": path}
     def symget(self, name):
-        return self.path + "  "
-SAS = _FakeSAS(sys.argv[1])
+        return self.values[name] + "  "
+    def symput(self, name, value):
+        macros[name] = str(value)
+SAS = _FakeSAS(sys.argv[1], sys.argv[2])
 sas2py = object()
 class Ugly:
     def __repr__(self):
@@ -63,6 +74,7 @@ nested = {"a": [1, {"deep": (2, 3)}], 7: "seven", (1, 2): None, "s": {5}, ugly: 
 subclassed = MyDict(a=1)
 many = list(range(1500))
 text = "x"
+keyed = {"k" + str(i): i for i in range(1000)}
 `;
 
 const PANDAS_PRELUDE = `
@@ -82,6 +94,7 @@ series = pd.Series([10, 20], name="v")
 array = np.arange(6).reshape(2, 3)
 cube = np.zeros((2, 2, 2))
 holder = {"inner": frame}
+wide = pd.DataFrame({"s" + str(i): ["y" * 900] * 1000 for i in range(2)})
 import decimal
 odd = pd.DataFrame(
     {
@@ -95,7 +108,7 @@ pivot = pd.DataFrame({"y": np.array([2020, 2021], dtype="int64"), "v": [1, 2]}).
 `;
 
 const EPILOGUE = `
-print(json.dumps({"calls": calls, "helper_left": "_pyviya_inspect" in globals()}))
+print(json.dumps({"calls": calls, "helper_left": "_pyviya_inspect" in globals(), "macros": macros}))
 `;
 
 /** A Python 3 on the PATH, or `undefined`. */
@@ -123,6 +136,10 @@ interface Inspection {
   readonly result: InspectResult | undefined;
   readonly calls: readonly string[];
   readonly helperLeft: boolean;
+  /** The macro variables the helper set. */
+  readonly macros: ReadonlyMap<string, string>;
+  /** Whether the answer came from the file rather than the variables. */
+  readonly viaFile: boolean;
 }
 
 function inspect(
@@ -132,43 +149,43 @@ function inspect(
 ): Inspection {
   const folder = mkdtempSync(join(tmpdir(), "pyviya-inspect-"));
   try {
-    const requestPath = join(folder, "pyvinreq");
+    // The helper writes a file answer beside its own fileref.
+    const helperPath = join(folder, "pyvinsp");
     const id = "test-id";
     const program = [
       PRELUDE,
       withPandas ? PANDAS_PRELUDE : "",
-      `open(SAS.path, "wb").write(${JSON.stringify(
-        new TextDecoder().decode(encodeInspectRequest(request, id)),
-      )}.encode("utf-8"))`,
       // Only the helper's own calls count, not the prelude's.
       "calls.clear()",
       new TextDecoder().decode(INSPECT_BYTES),
       EPILOGUE,
     ].join("\n");
     // Not `-I`: pandas may live in the user's site-packages.
-    const run = spawnSync(python, ["-", requestPath], {
-      input: program,
-      encoding: "utf8",
-      timeout: 30_000,
-    });
+    const run = spawnSync(
+      python,
+      ["-", encodeInspectRequest(request, id), helperPath],
+      { input: program, encoding: "utf8", timeout: 30_000 },
+    );
     assert.equal(run.status, 0, run.stderr);
     const after = JSON.parse(run.stdout) as {
       calls: string[];
       helper_left: boolean;
+      macros: Record<string, string>;
     };
-    const answer = spawnSync(
-      python,
-      [
-        "-c",
-        "import sys; print(open(sys.argv[1]).read())",
-        join(folder, INSPECT_RESULT_FILE_NAME),
-      ],
-      { encoding: "utf8" },
-    );
+    const macros = new Map(Object.entries(after.macros));
+    const answer = answerText(macros, INSPECT_ANSWER_PREFIX, MAX_ANSWER_CHUNKS);
+    let text: string | undefined;
+    if (answer.kind === "text") {
+      text = answer.text;
+    } else if (answer.kind === "file") {
+      text = readFileSync(join(folder, INSPECT_RESULT_FILE_NAME), "utf8");
+    }
     return {
-      result: parseInspectResult(answer.stdout, id),
+      result: text === undefined ? undefined : parseInspectResult(text, id),
       calls: after.calls,
       helperLeft: after.helper_left,
+      macros,
+      viaFile: answer.kind === "file",
     };
   } finally {
     rmSync(folder, { recursive: true, force: true });
@@ -232,6 +249,33 @@ describe("inspect helper under a real Python (14c-ii)", function () {
     assert.equal(result.entries.length, 1000);
     assert.equal(result.entries[999]?.name, "[999]");
     assert.equal(result.omitted, 500);
+  });
+
+  it("sends a small answer in one macro variable (14c-iii)", () => {
+    const { result, macros, viaFile } = run({
+      kind: "children",
+      path: { name: "nested", steps: [] },
+    });
+    assert.equal(result?.kind, "children");
+    assert.equal(viaFile, false);
+    assert.equal(macros.get("PYVIYA_IAN"), "1");
+  });
+
+  it("cuts a larger answer into chunks that neither start nor end with a blank (14c-iii)", () => {
+    const { result, macros, viaFile } = run({
+      kind: "children",
+      path: { name: "keyed", steps: [] },
+    });
+    assert.equal(viaFile, false);
+    assert.equal(macros.get("PYVIYA_IAN"), "2");
+    for (const n of ["0", "1"]) {
+      const chunk = macros.get(`PYVIYA_IA${n}`) ?? "";
+      assert.ok(chunk.length > 0 && chunk.length <= 60_000, n);
+      // SAS trims a macro value's blanks, so a cut beside one would lose it.
+      assert.equal(chunk, chunk.trim(), n);
+    }
+    assert.equal(result?.kind, "children");
+    assert.equal(result.entries.length, 1000);
   });
 
   it("refuses a path that leads nowhere, into a non-container, or into a dict subclass", () => {
@@ -438,6 +482,98 @@ describe("inspect helper under a real Python (14c-ii)", function () {
         rows: [],
         count: 3,
       });
+    });
+
+    it("sends a frame's first rows with its description (14c-iii)", () => {
+      const { result } = run(
+        { kind: "frame", path: { name: "frame", steps: [] }, firstRows: 2 },
+        true,
+      );
+      assert.equal(result?.kind, "frame");
+      assert.equal(result.rowCount, 3);
+      assert.deepEqual(result.firstRows?.[1], ["r2", 1, "a", 1, null, null, 1]);
+      assert.equal(result.firstRows.length, 2);
+      assert.equal(result.firstRows[0]?.[3], "<Ugly>");
+    });
+
+    it("writes an answer too large for its chunks to the file beside the helper (14c-iii)", () => {
+      const { result, macros, viaFile } = run(
+        { kind: "frame", path: { name: "wide", steps: [] }, firstRows: 1000 },
+        true,
+      );
+      assert.equal(viaFile, true);
+      assert.equal(macros.get("PYVIYA_IA0"), undefined);
+      assert.equal(result?.kind, "frame");
+      assert.equal(result.firstRows?.length, 1000);
+    });
+
+    it("summarises each column, counting a user object's column without calling it (14c-iii)", () => {
+      const { result } = run(
+        { kind: "summary", path: { name: "frame", steps: [] } },
+        true,
+      );
+      assert.equal(result?.kind, "summary");
+      assert.equal(result.rowCount, 3);
+      assert.equal(result.omitted, 0);
+      const byLabel = new Map(
+        result.columns.map((column) => [column.label, column]),
+      );
+      assert.deepEqual(byLabel.get("x"), {
+        field: "c0",
+        label: "x",
+        dtype: "int64",
+        count: 3,
+        nulls: 0,
+        min: 1,
+        max: 3,
+        mean: 2,
+        std: 1,
+      });
+      const name = byLabel.get("name");
+      assert.equal(name?.unique, 3);
+      assert.equal(name.min, undefined);
+      assert.deepEqual(byLabel.get("obj"), {
+        field: "c2",
+        label: "obj",
+        dtype: "object",
+        count: 3,
+        nulls: 0,
+      });
+      const when = byLabel.get("when");
+      assert.equal(when?.nulls, 1);
+      assert.equal(when.min, "2020-01-01 00:00:00");
+      // Not a JSON number: an infinity is sent as text.
+      assert.equal(byLabel.get("f")?.max, "inf");
+      // Past what a JavaScript number holds exactly: sent as text.
+      assert.equal(byLabel.get("big")?.max, "1152921504606846976");
+    });
+
+    it("summarises a Series as one column, and a categorical by its counts", () => {
+      const series = run(
+        { kind: "summary", path: { name: "series", steps: [] } },
+        true,
+      ).result;
+      assert.equal(series?.kind, "summary");
+      assert.deepEqual(
+        series.columns.map((column) => [column.label, column.min, column.max]),
+        [["v", 10, 20]],
+      );
+      const odd = run(
+        { kind: "summary", path: { name: "odd", steps: [] } },
+        true,
+      ).result;
+      assert.equal(odd?.kind, "summary");
+      const category = odd.columns.find((column) => column.label === "cat");
+      assert.equal(category?.unique, 3);
+      assert.equal(category.mean, undefined);
+    });
+
+    it("refuses to summarise what is not a frame", () => {
+      assert.deepEqual(
+        run({ kind: "summary", path: { name: "nested", steps: [] } }, true)
+          .result,
+        { kind: "error", reason: "not-frame" },
+      );
     });
 
     it("opens a frame found inside a dict", () => {

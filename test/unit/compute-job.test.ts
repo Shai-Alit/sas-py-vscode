@@ -10,6 +10,7 @@ import {
   type ComputeResult,
 } from "../../src/compute/client";
 import {
+  awaitJobEnd,
   cancelJob,
   type ComputeJob,
   createJob,
@@ -18,6 +19,7 @@ import {
   followLogPage,
   isTerminal,
   JOB_NAME,
+  JOB_STATE_WAIT_SECONDS,
   readJobState,
   readLogPage,
   readSessionLogPage,
@@ -1003,5 +1005,133 @@ describe("cancelJob", () => {
     assert.ok(!result.ok);
     assert.equal(result.problem.code, "link-missing");
     assert.equal(scripted.requests.length, 0);
+  });
+});
+
+describe("createJob: a request's variables and the job's ETag (14c-iii)", () => {
+  it("sends the variables with the statements, and carries the ETag", async () => {
+    const payload = readJsonFixture("viya4", "compute-job-created.json");
+    const scripted = fake([
+      ok(payload, { status: 201, location: JOB_PATH, etag: '"j1"' }),
+    ]);
+
+    const result = await createJob(scripted.client, session(), ["run;"], {
+      variables: { PYVIYA_IRQ: "eyJ9" },
+    });
+
+    assert.ok(result.ok);
+    assert.equal(result.value.etag, '"j1"');
+    assert.deepEqual(only(scripted.requests).body, {
+      name: JOB_NAME,
+      code: ["run;"],
+      variables: { PYVIYA_IRQ: "eyJ9" },
+    });
+  });
+
+  it("carries no ETag the response did not send", async () => {
+    const payload = readJsonFixture("viya4", "compute-job-created.json");
+    const scripted = fake([ok(payload, { status: 201, location: JOB_PATH })]);
+    const result = await createJob(scripted.client, session(), ["run;"]);
+    assert.ok(result.ok);
+    assert.equal(result.value.etag, undefined);
+  });
+});
+
+describe("awaitJobEnd (14c-iii)", () => {
+  /** The state resource, with the validator a real one carries. */
+  function state(text: string, etag?: string): ComputeResult<ComputeResponse> {
+    return {
+      ok: true,
+      value: {
+        status: 200,
+        notModified: false,
+        contentType: "text/plain;charset=UTF-8",
+        text,
+        body: undefined,
+        ...(etag === undefined ? {} : { etag }),
+      },
+    };
+  }
+  const unchanged: ComputeResult<ComputeResponse> = {
+    ok: true,
+    value: { status: 304, notModified: true, text: "", body: undefined },
+  };
+
+  it("long-polls the state with the job's ETag until it is terminal (Finding 14.17)", async () => {
+    const scripted = fake([
+      unchanged,
+      state("running", '"j2"'),
+      state("completed", '"j3"'),
+    ]);
+
+    const result = await awaitJobEnd(scripted.client, {
+      ...job(),
+      etag: '"j1"',
+    });
+
+    assert.deepEqual(result, { ok: true, value: "completed" });
+    assert.deepEqual(
+      scripted.requests.map((request) => [
+        request.link.href,
+        request.ifNoneMatch,
+        request.timeoutMs,
+      ]),
+      [
+        [
+          `${JOB_PATH}/state?wait=${String(JOB_STATE_WAIT_SECONDS)}`,
+          '"j1"',
+          (JOB_STATE_WAIT_SECONDS + WAIT_MARGIN_SECONDS) * 1000,
+        ],
+        [
+          `${JOB_PATH}/state?wait=${String(JOB_STATE_WAIT_SECONDS)}`,
+          '"j1"',
+          (JOB_STATE_WAIT_SECONDS + WAIT_MARGIN_SECONDS) * 1000,
+        ],
+        [
+          `${JOB_PATH}/state?wait=${String(JOB_STATE_WAIT_SECONDS)}`,
+          '"j2"',
+          (JOB_STATE_WAIT_SECONDS + WAIT_MARGIN_SECONDS) * 1000,
+        ],
+      ],
+    );
+  });
+
+  it("asks without waiting, and pauses between asks, when there is no ETag", async () => {
+    const scripted = fake([state("running"), state("canceled")]);
+    const result = await awaitJobEnd(scripted.client, job());
+    assert.deepEqual(result, { ok: true, value: "canceled" });
+    assert.equal(scripted.requests.length, 2);
+    for (const request of scripted.requests) {
+      assert.equal(parameter(request, "wait"), undefined);
+      assert.equal(request.ifNoneMatch, undefined);
+    }
+  });
+
+  it("stops pausing as soon as the signal aborts", async () => {
+    const scripted = fake([state("running")]);
+    const controller = new AbortController();
+    const pending = awaitJobEnd(scripted.client, job(), {
+      signal: controller.signal,
+    });
+    await new Promise<void>((resolve) => setImmediate(resolve));
+    controller.abort();
+    const result = await pending;
+    assert.ok(!result.ok);
+    assert.equal(result.problem.code, "compute-unreachable");
+    assert.match(result.problem.detail, /the wait was aborted/);
+    assert.equal(scripted.requests.length, 1);
+  });
+
+  it("fails on a failed read, an empty state, or a job with no state link", async () => {
+    const failed = await awaitJobEnd(fake([rejected(500)]).client, job());
+    assert.ok(!failed.ok);
+    const empty = await awaitJobEnd(fake([state("  ")]).client, job());
+    assert.ok(!empty.ok);
+    assert.equal(empty.problem.code, "response-malformed");
+    const unlinked = await awaitJobEnd(
+      fake([]).client,
+      job(jobLinks().filter((link) => link.rel !== "state")),
+    );
+    assert.ok(!unlinked.ok);
   });
 });

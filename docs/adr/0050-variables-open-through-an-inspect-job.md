@@ -3,7 +3,7 @@
 
 # ADR-0050 — A variable opens through a small inspect job in its own session, and the Variables view is a webview table
 
-- **Status:** Accepted
+- **Status:** Accepted; amended 2026-12-03 (slice 14c-iii, below)
 - **Date:** 2026-12-02
 - **Decides:** how the Variables view looks inside a value the last run
   left: a container's children, a DataFrame's columns and rows. Also what
@@ -19,7 +19,8 @@
   ag-grid webview build)
 - **Executed in:** slice 14c-ii (the "14c-ii scoped" Runbook entry in
   [`docs/phases/phase-14.md`](../phases/phase-14.md))
-- **Evidence:** Findings 14.11, 14.12, 14.14 and 14.15 in that file
+- **Evidence:** Findings 14.11, 14.12, 14.14 and 14.15 in that file;
+  the amendment, Findings 14.16–14.21
 
 ## Context
 
@@ -125,3 +126,48 @@ Two things are fixed by the platform:
 - Notebooks share one interpreter per profile (ADR-0035), so a notebook's
   tab can show a value another notebook changed. It shows what is there
   now, under the labels the helper read now.
+
+## Amendment — 2026-12-03 (slice 14c-iii): the request and answer travel as macro variables
+
+**Why.** Opening a small dict took about 3 s and a frame three times that
+(Finding 14.16). Python's share was milliseconds; the rest was about ten
+requests: the request's fileref write, a log drain to find the job's end,
+the `SYSCC` read and the four-request file read.
+
+**What changes**, decided by Sean, 2026-12-03:
+
+1. **Decision 2's transport.** The request travels in the job request's
+   `variables`, base64 of its JSON, since `;` arrives as a space (Finding
+   14.18); there is no request fileref. The job's end is a long poll on its
+   `state` with the create response's ETag (Finding 14.17). The answer and
+   the step's `SYSCC` come back in up to ten 60,000-byte macro variables,
+   read in one request (Finding 14.17), so Finding 14.11's single-variable
+   cap no longer rules a macro variable out. Only an answer past ten
+   chunks goes to the file, which is read and deleted as before. The log is
+   read only when the helper fails. Each inspection is still one job in
+   the session that ran the code, under the same busy contract.
+2. **Not every open is a job.** After its snapshot, a run sends back the
+   children of small built-in containers and the first 100 rows of small
+   frames, 64 KB in all (Finding 14.21), read with the snapshot in the
+   same request. Each surface keeps every answer it has seen, these
+   included, until its next run. A frame's answer carries its first 200
+   rows, so opening one is one job.
+3. **A `summary` request**, per column of a frame, under decision 4's
+   rules: an `object` column gets counts only.
+
+**What does not change.** Decisions 1, 3, 4, 5 and 6 stand: sorting and
+the query still run in pandas on the server (their answers are now kept),
+a request during a run is still refused, and a tab still offers Refresh
+rather than reloading. The two follow-ups recorded in 14c-ii, queueing
+inspections and refreshing an open data viewer, remain open.
+
+**Consequences.**
+
+- A value seen once opens again with no job until the next run, and
+  going back up a container's breadcrumb or repeating a sort is
+  immediate.
+- The kept answers are bounded at 16 million characters per surface, oldest
+  dropped first, and are dropped with the surface's next run.
+- A run's job does a little more: up to 50 ms of Python and up to two more
+  macro variables. Its own result is unaffected; a failure there costs only
+  the sent-back values.

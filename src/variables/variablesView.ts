@@ -25,6 +25,7 @@ import { type VariableEntry, type VariablePath } from "../backend/backend";
 import { ContainerPanels, type ContainerWebviewPanel } from "./containerPanel";
 import { FrameTableSource } from "./frameSource";
 import { gridText } from "./messages";
+import { SummaryTableSource } from "./summarySource";
 import {
   ended,
   noteFor,
@@ -37,10 +38,34 @@ import {
   type ViewNote,
 } from "./model";
 import { variablesHtml, type VariablesWebviewPort } from "./webviewHtml";
-import { globalRows, type ShowMessage, toWebviewMessage } from "./webviewModel";
+import {
+  DEFAULT_FILTER_OPTIONS,
+  type FilterOptions,
+  globalRows,
+  type ShowMessage,
+  SIDEBAR_SCOPE,
+  toFilterOptions,
+  toMenuTarget,
+  toWebviewMessage,
+} from "./webviewModel";
 import { type DataViewerPanelManager } from "../data/dataViewerPanel";
 
 export const VARIABLES_VIEW_ID = "pythonOnViya.variablesView";
+
+/** The right-click menu's commands (14c-iii). */
+export const COPY_NAME_COMMAND = "pythonOnViya.variables.copyName";
+export const COPY_VALUE_COMMAND = "pythonOnViya.variables.copyValue";
+export const SHOW_SUMMARY_COMMAND = "pythonOnViya.variables.showSummary";
+
+/** Where the sidebar's hide options are kept, in global state. */
+const OPTIONS_KEY = "pythonOnViya.variables.filterOptions";
+
+/** Where the sidebar's hide options are kept: `context.globalState`, or a
+ * stand-in in a test. */
+export interface FilterOptionsStore {
+  get(key: string): unknown;
+  update(key: string, value: unknown): Thenable<void>;
+}
 
 /** The parts of a `vscode.WebviewView` the view uses, so a test can stand
  * in for one: the real view id is registered by the extension under test. */
@@ -77,7 +102,27 @@ export class VariablesView
   constructor(
     private readonly extensionUri: vscode.Uri,
     private readonly onOpen: (surface: string, entry: VariableEntry) => void,
+    private readonly store?: FilterOptionsStore,
   ) {}
+
+  /** The sidebar's hide options, as last chosen. */
+  options(): FilterOptions {
+    return (
+      toFilterOptions(this.store?.get(OPTIONS_KEY)) ?? DEFAULT_FILTER_OPTIONS
+    );
+  }
+
+  /** The surface shown now. */
+  get shownSurface(): string {
+    return this.surface;
+  }
+
+  /** The global `name` in the surface shown now, if it is listed. */
+  entryNamed(name: string): VariableEntry | undefined {
+    return this.surfaces
+      .get(this.surface)
+      ?.snapshot?.variables.find((each) => each.name === name);
+  }
 
   resolveWebviewView(view: vscode.WebviewView): void {
     this.attach(view);
@@ -162,10 +207,12 @@ export class VariablesView
     const note = noteFor(state);
     return {
       type: "show",
+      scope: SIDEBAR_SCOPE,
       text: gridText(),
       rows: globalRows(state?.snapshot?.variables ?? []),
       note: messageFor(note),
       problem: note.kind === "stale" || note.kind === "unread",
+      options: this.options(),
     };
   }
 
@@ -190,10 +237,13 @@ export class VariablesView
       this.render();
       return;
     }
+    if (message.type === "options") {
+      void this.store?.update(OPTIONS_KEY, message.options);
+      this.render();
+      return;
+    }
     if (message.type !== "open") return;
-    const entry = this.surfaces
-      .get(this.surface)
-      ?.snapshot?.variables.find((each) => each.name === message.id);
+    const entry = this.entryNamed(message.id);
     if (entry !== undefined && openKind(entry) !== undefined) {
       this.onOpen(this.surface, entry);
     }
@@ -276,6 +326,9 @@ export function activeSurface(
 export interface VariablesViewDeps {
   readonly dataViewerPanels: DataViewerPanelManager;
   readonly log: vscode.LogOutputChannel;
+  /** Where the sidebar's hide options are kept; `context.globalState`
+   * when absent. */
+  readonly filterOptions?: FilterOptionsStore | undefined;
   /** Stands in for the container tabs' panels, in a test. */
   readonly createContainerPanel?:
     ((title: string) => ContainerWebviewPanel) | undefined;
@@ -320,9 +373,13 @@ export function registerVariablesView(
 ): VariablesSink {
   // The view needs its opener and the opener needs the view; a double-click
   // reaches this callback only after registration has finished.
-  const view = new VariablesView(context.extensionUri, (surface, entry) => {
-    opener(surface, entry);
-  });
+  const view = new VariablesView(
+    context.extensionUri,
+    (surface, entry) => {
+      opener(surface, entry);
+    },
+    deps.filterOptions ?? context.globalState,
+  );
   const openFrame = (
     surface: string,
     path: VariablePath,
@@ -341,6 +398,7 @@ export function registerVariablesView(
     log: deps.log,
   });
   const opener = variableOpener(view, containers, openFrame);
+  const rowFor = menuRows(view, containers);
 
   const follow = (): void => {
     view.show(
@@ -363,6 +421,90 @@ export function registerVariablesView(
     vscode.workspace.onDidCloseNotebookDocument((notebook) => {
       view.forget(notebook.uri.toString());
     }),
+    vscode.commands.registerCommand(COPY_NAME_COMMAND, (context: unknown) => {
+      const row = rowFor(context);
+      if (row !== undefined) {
+        void vscode.env.clipboard.writeText(row.entry.name);
+      }
+    }),
+    vscode.commands.registerCommand(COPY_VALUE_COMMAND, (context: unknown) => {
+      const value = rowFor(context)?.entry.value;
+      if (value !== undefined) void vscode.env.clipboard.writeText(value);
+    }),
+    vscode.commands.registerCommand(
+      SHOW_SUMMARY_COMMAND,
+      (context: unknown) => {
+        const row = rowFor(context);
+        if (row === undefined || openKind(row.entry) !== "frame") return;
+        if (!row.current) {
+          void vscode.window.showInformationMessage(
+            vscode.l10n.t(
+              "This listing is out of date. Refresh it, then try again.",
+            ),
+          );
+          return;
+        }
+        if (view.inspectorFor(row.surface)?.busy === true) {
+          void vscode.window.showInformationMessage(
+            vscode.l10n.t(
+              "A run is in progress. Open {0} again when it has finished.",
+              row.entry.name,
+            ),
+          );
+          return;
+        }
+        void deps.dataViewerPanels.open(
+          new SummaryTableSource(row.surface, row.path, row.title, () =>
+            view.inspectorFor(row.surface),
+          ),
+        );
+      },
+    ),
   );
   return view;
+}
+
+/** A row the right-click menu acts on: where its value sits, and the title
+ * a view of it gets. */
+export interface MenuRow {
+  readonly surface: string;
+  readonly path: VariablePath;
+  readonly entry: VariableEntry;
+  readonly title: string;
+  /** Positions from the listing still lead to the value. */
+  readonly current: boolean;
+}
+
+/** Finds the row a menu command's context names, in the sidebar or in a
+ * container tab, or `undefined` if it names none still shown. */
+export function menuRows(
+  view: Pick<VariablesView, "shownSurface" | "entryNamed">,
+  containers: Pick<ContainerPanels, "rowAt">,
+): (context: unknown) => MenuRow | undefined {
+  return (context) => {
+    const target = toMenuTarget(context);
+    if (target === undefined) return undefined;
+    if (target.scope === SIDEBAR_SCOPE) {
+      const entry = view.entryNamed(target.id);
+      return entry === undefined
+        ? undefined
+        : {
+            surface: view.shownSurface,
+            path: { name: entry.name, steps: [] },
+            entry,
+            title: entry.name,
+            current: true,
+          };
+    }
+    const row = containers.rowAt(target.scope, target.id);
+    return row === undefined
+      ? undefined
+      : {
+          surface: row.surface,
+          path: row.path,
+          entry: row.entry,
+          title: row.title,
+          current: row.current,
+        };
+  };
 }

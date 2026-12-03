@@ -194,22 +194,46 @@ export const DEFAULT_LOG_TIMEOUT_SECONDS = 10;
  * all read out of it rather than composed.
  *
  * Deliberately absent: `sessionId`, `creationTimeStamp` and `stateElapsedTime`
- * are left on the wire until something needs them, and the create response's
- * **`ETag` is not carried at all**. Nothing conditional is sent to a job — the
- * state read is unconditional by design (see the module note), and `cancel` and
- * `delete` follow `session.ts` in sending no validator — so holding one would be
- * keeping a value whose only use is a `412` we have arranged not to provoke.
+ * are left on the wire until something needs them.
+ *
+ * The create response's `ETag` is carried only as {@link ComputeJob.etag}, and
+ * only for {@link awaitJobEnd}'s `If-None-Match`. It is never sent as
+ * `If-Match`: Finding 75 measured it stale within a second, which is why
+ * {@link cancelJob} reads its own.
  */
 export interface ComputeJob {
   readonly id: string;
   /** As last read. `pending` at creation (finding 46), never terminal there. */
   readonly state: string;
   readonly links: readonly Link[];
+  /** The create response's `ETag`, when it sent one (14c-iii). A validator
+   * for {@link awaitJobEnd}'s long poll only; see above. */
+  readonly etag?: string;
 }
 
 export interface CreateJobOptions {
   signal?: AbortSignal | undefined;
+  /**
+   * Macro variables the session sets before the job's code runs (14c-iii,
+   * Finding 14.18): the job request's `variables` object. Sent only when
+   * given, so every other job's body stays the one finding 46 measured.
+   *
+   * **Not byte-safe.** Every character Finding 14.18 tried arrived intact
+   * except `;`, which arrives as a space. A caller sends a value from an
+   * alphabet without `;`, such as base64.
+   */
+  variables?: Readonly<Record<string, string>> | undefined;
 }
+
+/** How long {@link awaitJobEnd} asks the deployment to hold each state
+ * poll, in seconds: the window Finding 19 measured for the session's state,
+ * which Finding 14.17 found the job's state honours the same way. */
+export const JOB_STATE_WAIT_SECONDS = 5;
+
+/** How long {@link awaitJobEnd} pauses between state reads when it has no
+ * `ETag` to wait on, in milliseconds. Without one, `wait` is inert (finding
+ * 28) and the read answers at once, so this is what stops a busy loop. */
+export const JOB_STATE_UNVALIDATED_PAUSE_MS = 250;
 
 /** One line of the log, as the collection sends it. */
 export interface LogLine {
@@ -353,8 +377,15 @@ export async function createJob(
     // Exactly the body that was measured producing a `201` (finding 46). Note
     // that it carries no `version`, where a session request does: the shape of a
     // request we send is not ours to embellish on the strength of a neighbouring
-    // resource doing something else.
-    body: { name: JOB_NAME, code: [...statements] },
+    // resource doing something else. `variables` is the one addition, sent
+    // only when asked for, in the shape Finding 14.18 measured.
+    body: {
+      name: JOB_NAME,
+      code: [...statements],
+      ...(options?.variables === undefined
+        ? {}
+        : { variables: { ...options.variables } }),
+    },
     signal: options?.signal,
   });
   if (!result.ok) return asSessionGone(result);
@@ -367,7 +398,104 @@ export async function createJob(
       "and it was not a job representation with an id and a state",
     );
   }
-  return { ok: true, value: job };
+  const etag = result.value.etag;
+  return { ok: true, value: etag === undefined ? job : { ...job, etag } };
+}
+
+/**
+ * Waits for a job to reach a terminal state, and resolves that state
+ * (14c-iii).
+ *
+ * For a short job whose log nobody watches, this replaces
+ * `logStream.ts`'s log-driven loop: it long-polls the job's `state`
+ * relation with `If-None-Match` and `wait`, which Finding 14.17 measured
+ * answering the moment the job ended, in one request, where draining the log
+ * took four. Each `304` (nothing changed in the window) asks again; each
+ * `200` that is not terminal carries a fresh `ETag` to wait on next.
+ *
+ * Starts from {@link ComputeJob.etag}. A stale one costs one immediate `200`
+ * and nothing else. With no `ETag` at all, `wait` is inert (finding 28), so
+ * each read is followed by {@link JOB_STATE_UNVALIDATED_PAUSE_MS} rather
+ * than repeated at once.
+ *
+ * No time limit of its own: `signal` stops it, as it stops every other
+ * request here. A caller that wants the job itself stopped calls
+ * {@link cancelJob} too.
+ */
+export async function awaitJobEnd(
+  client: ComputeClient,
+  job: ComputeJob,
+  options?: { signal?: AbortSignal | undefined },
+): Promise<ComputeResult<string>> {
+  const link = findLink(job.links, JOB_STATE_REL);
+  if (link === undefined) {
+    return linkMissing("compute job", job.id, JOB_STATE_REL);
+  }
+  const signal = options?.signal;
+  let etag = job.etag;
+  for (;;) {
+    const result = await client.send({
+      link:
+        etag === undefined
+          ? link
+          : {
+              ...link,
+              href: withQuery(link.href, [
+                `wait=${String(JOB_STATE_WAIT_SECONDS)}`,
+              ]),
+            },
+      ifNoneMatch: etag,
+      signal,
+      timeoutMs: (JOB_STATE_WAIT_SECONDS + WAIT_MARGIN_SECONDS) * 1000,
+    });
+    if (!result.ok) return asSessionGone(result);
+    if (result.value.notModified) continue;
+
+    const state = result.value.text.trim();
+    if (state === "") {
+      return malformed(
+        result.value,
+        "a job state",
+        "and the state resource was empty",
+      );
+    }
+    if (isTerminal(state)) return { ok: true, value: state };
+    etag = result.value.etag;
+    if (etag === undefined) {
+      const paused = await pause(JOB_STATE_UNVALIDATED_PAUSE_MS, signal);
+      if (!paused) {
+        // The shape an aborted request already takes here: a caller asks
+        // its own signal whether that is what happened.
+        return {
+          ok: false,
+          reason: "could not reach the compute service",
+          problem: {
+            code: "compute-unreachable",
+            detail: `GET ${link.href} — the wait was aborted`,
+          },
+        };
+      }
+    }
+  }
+}
+
+/** Resolves `true` after `ms`, or `false` as soon as `signal` aborts. */
+function pause(ms: number, signal: AbortSignal | undefined): Promise<boolean> {
+  return new Promise((resolve) => {
+    if (signal?.aborted === true) {
+      resolve(false);
+      return;
+    }
+    const onAbort = (): void => {
+      clearTimeout(timer);
+      resolve(false);
+    };
+    const timer = setTimeout(() => {
+      signal?.removeEventListener("abort", onAbort);
+      resolve(true);
+    }, ms);
+    signal?.addEventListener("abort", onAbort, { once: true });
+  });
 }
 
 /**

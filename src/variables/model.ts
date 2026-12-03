@@ -11,6 +11,10 @@
  * last snapshot its runs delivered. While a run is in flight, or after one
  * that delivered none, the last snapshot stays on screen marked stale rather
  * than being cleared: a stale list with a note says more than an empty one.
+ *
+ * Each run that ends gives its surface a new {@link CachingInspector}
+ * (14c-iii), holding the values the run sent back, so what is opened is
+ * read from the run that listed it and kept only until the next.
  */
 
 import { type ExecutionBackend } from "../backend/backend";
@@ -18,6 +22,7 @@ import {
   type VariableEntry,
   type VariablesSnapshot,
 } from "../backend/variablesSnapshot";
+import { CachingInspector } from "./inspectCache";
 
 /** The surface key Run File and Run Selection report under. A notebook
  * reports under its own URI. */
@@ -52,8 +57,9 @@ export interface VariablesSink {
 /** One surface's state. */
 export interface SurfaceState {
   readonly snapshot?: VariablesSnapshot;
-  /** The backend of the surface's last run, absent until one has ended. */
-  readonly inspector?: VariableInspector;
+  /** The backend of the surface's last run behind that run's cache,
+   * absent until one has ended. */
+  readonly inspector?: CachingInspector;
   readonly running: boolean;
   /** The last run ended without a snapshot. The one shown, if any, is
    * older. */
@@ -72,9 +78,13 @@ export function ended(
   inspector?: VariableInspector,
 ): SurfaceState {
   // A run that delivered no snapshot still ran in this backend's session,
-  // which now holds whatever namespace is left.
-  const latest = inspector ?? state?.inspector;
-  const kept = latest === undefined ? {} : { inspector: latest };
+  // which now holds whatever namespace is left. Either way the namespace
+  // has changed, so nothing seen before this run is kept.
+  const latest = inspector ?? state?.inspector?.backend;
+  const kept =
+    latest === undefined
+      ? {}
+      : { inspector: new CachingInspector(latest, snapshot?.values ?? []) };
   if (snapshot !== undefined) {
     return { snapshot, ...kept, running: false, stale: false };
   }
@@ -115,6 +125,32 @@ export function noteFor(state: SurfaceState | undefined): ViewNote {
 /** What a double-click on a row opens: a container's children in a tab,
  * or a frame in the data viewer. */
 export type OpenKind = "children" | "frame";
+
+/** The types whose values are functions or classes, which the sidebar's
+ * "Hide functions and classes" option hides (14c-iii): `module.type`. */
+const CALLABLE_TYPES: ReadonlySet<string> = new Set([
+  "builtins.function",
+  "builtins.builtin_function_or_method",
+  "builtins.method",
+  "builtins.method-wrapper",
+  "builtins.type",
+  "builtins.classmethod",
+  "builtins.staticmethod",
+  "functools.partial",
+  "abc.ABCMeta",
+  "enum.EnumType",
+  "enum.EnumMeta",
+]);
+
+/** Whether `entry` is a function or a class. */
+export function isCallable(entry: VariableEntry): boolean {
+  return CALLABLE_TYPES.has(`${entry.module}.${entry.type}`);
+}
+
+/** Whether `name` is one Python treats as private: it starts with `_`. */
+export function isPrivate(name: string): boolean {
+  return name.startsWith("_");
+}
 
 /** One row of the table: the four columns Spyder's explorer has. */
 export interface VariableRow {

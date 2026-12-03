@@ -225,22 +225,30 @@ import {
   RUNNER_FUNCTION_NAME,
 } from "./cellRunner";
 import { DATAFRAME_GRID_MIME } from "./dataFrameGrid";
+import { answerText } from "./helperProtocol";
 import {
   encodeInspectRequest,
+  INSPECT_ANSWER_PREFIX,
   INSPECT_BYTES,
   INSPECT_FILEREF_NAME,
-  INSPECT_REQUEST_FILEREF_NAME,
+  INSPECT_REQUEST_NAME,
   INSPECT_RESULT_FILE_NAME,
   INSPECT_STEP,
   INSPECT_SYSCC_NAME,
+  MAX_ANSWER_CHUNKS,
+  MAX_REQUEST_CHARACTERS,
   parseInspectResult,
+  parsePrefetchedValues,
 } from "./variableInspect";
 import {
   isVariablesBoundary,
   parseVariablesSnapshot,
+  PREFETCH_PREFIX,
+  PREFETCH_SLOTS,
   VARIABLES_BYTES,
   VARIABLES_FILEREF_NAME,
   VARIABLES_MACRO_NAME,
+  VARIABLES_PREFIX,
   VARIABLES_STEP,
   VARIABLES_SYSCC_NAME,
   type VariablesSnapshot,
@@ -289,11 +297,18 @@ import {
   readFileContent,
   type SessionFile,
 } from "../compute/files";
-import { createJob, type LogLine } from "../compute/job";
+import {
+  awaitJobEnd,
+  cancelJob,
+  type ComputeJob,
+  createJob,
+  type LogLine,
+  readLogPage,
+} from "../compute/job";
 import { streamJobLog, type LogStream } from "../compute/logStream";
 import { describeComputeProblem } from "../compute/problems";
 import { type ComputeSession } from "../compute/session";
-import { readVariable } from "../compute/variables";
+import { readVariable, readVariables } from "../compute/variables";
 import { type Dialect } from "../dialects/dialect";
 
 /** `SYSCC` and `SYSERR` read `0` when the program raised nothing (finding 37). */
@@ -845,9 +860,6 @@ export class ProcPythonBackend implements ExecutionBackend {
    * (14c-ii). A failed upload leaves it `false`, so the next inspection tries
    * again. */
   private inspectHelperUploaded = false;
-  /** The request fileref, once assigned or found on this connection, so each
-   * later inspection only rewrites it. */
-  private inspectRequestFileref: Fileref | undefined;
   /** Whether the next job must seed the snippet even without a restart: a
    * session this connect created, whose interpreter has not run it yet.
    * Cleared once a job that ran the snippet has settled. */
@@ -1291,15 +1303,21 @@ export class ProcPythonBackend implements ExecutionBackend {
   }
 
   /**
-   * One inspection (14c-ii, ADR-0050), the shape {@link probeRuntime} has: the
-   * busy guard, a job of fixed statements, then a file read back from the
-   * working directory and deleted.
+   * One inspection (14c-ii, ADR-0050 as amended by 14c-iii): the busy guard,
+   * then one job carrying the request, a wait for it to end, and one read of
+   * the answer.
    *
-   * The helper's answer must echo the request's id, so a file an earlier
-   * inspection left behind is never read as this one's. A helper that fails
-   * outright (`SYSCC` not `0`) is a bug in it, not an answer about the value:
-   * its log goes to {@link onBackgroundFailure} and the result is
-   * `backend-failed`.
+   * The request travels in the job request's own `variables`, base64-encoded
+   * (Finding 14.18). The end is learnt from the job's `state` long poll, not
+   * its log (Finding 14.17), and the answer and the step's `SYSCC` arrive in
+   * one read of every variable under {@link INSPECT_ANSWER_PREFIX}. Only an
+   * answer too large for its chunks is read from a file, and deleted. The
+   * log is read only when the helper fails, for the report.
+   *
+   * The answer must echo the request's id, so nothing an earlier inspection
+   * left is read as this one's. A helper that fails outright (`SYSCC` not
+   * `0`) is a bug in it, not an answer about the value: its log goes to
+   * {@link onBackgroundFailure} and the result is `backend-failed`.
    */
   async inspect(
     request: InspectRequest,
@@ -1336,11 +1354,12 @@ export class ProcPythonBackend implements ExecutionBackend {
     // An abort (the caller's, or `close`) also tells the job to stop, as
     // `cancel` does for a run, so the guard is not released while the
     // session is still busy with it.
-    let stream: LogStream | undefined;
+    let job: ComputeJob | undefined;
     let stopping: Promise<unknown> | undefined;
-    controller.signal.addEventListener("abort", () => {
-      stopping ??= stream?.cancel();
-    });
+    const stopJob = (): void => {
+      if (job !== undefined) stopping ??= cancelJob(this.client, job);
+    };
+    controller.signal.addEventListener("abort", stopJob);
 
     try {
       if (!this.inspectHelperUploaded) {
@@ -1354,121 +1373,90 @@ export class ProcPythonBackend implements ExecutionBackend {
         this.inspectHelperUploaded = true;
       }
 
-      if (this.inspectRequestFileref === undefined) {
-        const assigned = await this.assignFixedFileref(
-          INSPECT_REQUEST_FILEREF_NAME,
-          controller.signal,
+      const id = crypto.randomUUID();
+      const encoded = encodeInspectRequest(request, id);
+      if (encoded.length > MAX_REQUEST_CHARACTERS) {
+        return fail(
+          {
+            code: "backend-failed",
+            detail: `the request is ${String(encoded.length)} characters once encoded, past the ${String(MAX_REQUEST_CHARACTERS)} a job can carry`,
+          },
           INSPECT_CONTEXT,
         );
-        if (!assigned.ok) return assigned;
-        this.inspectRequestFileref = assigned.value;
-      }
-      const id = crypto.randomUUID();
-      const written = await writeFilerefContent(
-        this.client,
-        this.inspectRequestFileref,
-        encodeInspectRequest(request, id),
-        { signal: controller.signal },
-      );
-      if (!written.ok) {
-        // Assigned or found again next time, in case the session lost it.
-        this.inspectRequestFileref = undefined;
-        return this.translate(written, INSPECT_CONTEXT, true);
       }
 
-      const job = await createJob(
+      const created = await createJob(
         this.client,
         this.session,
         [...SYNTAX_CHECK_RECOVERY, ...INSPECT_STEP],
+        {
+          signal: controller.signal,
+          variables: { [INSPECT_REQUEST_NAME]: encoded },
+        },
+      );
+      if (!created.ok) return this.translate(created, INSPECT_CONTEXT, false);
+      job = created.value;
+      if (controller.signal.aborted) stopJob();
+
+      const ended = await awaitJobEnd(this.client, job, {
+        signal: controller.signal,
+      });
+      if (!ended.ok) return this.translate(ended, INSPECT_CONTEXT, false);
+      if (ended.value === "canceled" || this.isCurrentRunAborted()) {
+        return fail({ code: "cancelled" }, INSPECT_CONTEXT);
+      }
+
+      const read = await readVariables(
+        this.client,
+        this.session,
+        INSPECT_ANSWER_PREFIX,
         { signal: controller.signal },
       );
-      if (!job.ok) return this.translate(job, INSPECT_CONTEXT, false);
-
-      stream = streamJobLog(this.client, job.value, {
-        signal: controller.signal,
-      });
-      if (controller.signal.aborted) stopping ??= stream.cancel();
-      const lines: string[] = [];
-      for await (const event of stream.events) {
-        if (event.kind === "line" && lines.length < MAX_INSPECT_LOG_LINES) {
-          lines.push(event.line.line);
-        }
-      }
-      const ended = await stream.done;
-      if (!ended.ok) return this.translate(ended, INSPECT_CONTEXT, false);
-      if (ended.value.outcome === "cancelled" || this.isCurrentRunAborted()) {
-        return fail({ code: "cancelled" }, INSPECT_CONTEXT);
-      }
-
-      const helperFailed = await this.readStepResult(
-        controller.signal,
-        INSPECT_SYSCC_NAME,
-        "the variable inspection",
-        lines,
-      );
+      if (!read.ok) return this.translate(read, INSPECT_CONTEXT, false);
       if (this.isCurrentRunAborted()) {
         return fail({ code: "cancelled" }, INSPECT_CONTEXT);
       }
-      if (helperFailed !== undefined) {
-        // Uploaded and assigned again next time, in case the user's code
-        // cleared the filerefs.
+
+      const syscc = read.value.get(INSPECT_SYSCC_NAME);
+      if (syscc !== undefined && syscc !== SUCCESS_SYSCC) {
+        const lines = await this.readJobLines(job, controller.signal);
+        const failure = this.stepFailure(
+          syscc,
+          "the variable inspection",
+          lines,
+        );
+        // Uploaded again next time, in case the user's code cleared the
+        // fileref.
         this.inspectHelperUploaded = false;
-        this.inspectRequestFileref = undefined;
         return fail(
-          { code: "backend-failed", detail: helperFailed },
+          { code: "backend-failed", detail: failure ?? `SYSCC=${syscc}` },
           INSPECT_CONTEXT,
         );
       }
 
-      const files = await listSessionFiles(this.client, this.session, {
-        signal: controller.signal,
-      });
-      if (!files.ok) return this.translate(files, INSPECT_CONTEXT, false);
-      const file = files.value.find(
-        (each) => each.name === INSPECT_RESULT_FILE_NAME,
+      const answer = answerText(
+        read.value,
+        INSPECT_ANSWER_PREFIX,
+        MAX_ANSWER_CHUNKS,
       );
-      if (file === undefined) {
+      let text: string;
+      if (answer.kind === "text") {
+        text = answer.text;
+      } else if (answer.kind === "file") {
+        const fromFile = await this.readInspectFile(controller.signal);
+        if (!fromFile.ok) return fromFile;
+        text = fromFile.value;
+      } else {
         return fail(
           {
             code: "backend-failed",
-            detail: `the inspection finished but left no "${INSPECT_RESULT_FILE_NAME}" file`,
+            detail: "the inspection finished but left no answer",
           },
           INSPECT_CONTEXT,
         );
       }
-      if (exceedsCaptureCap(file)) {
-        return fail(
-          {
-            code: "backend-failed",
-            detail: `the inspection's answer is larger than the ${String(MAX_CAPTURE_BYTES)}-byte limit`,
-          },
-          INSPECT_CONTEXT,
-        );
-      }
-      const content = await readFileContent(this.client, file, {
-        signal: controller.signal,
-        maxBytes: MAX_CAPTURE_BYTES,
-      });
-      if (!content.ok) return this.translate(content, INSPECT_CONTEXT, false);
 
-      // Best-effort, like the environment probe's: the next inspection
-      // overwrites the file, and its id tells the two answers apart.
-      const deleted = await deleteSessionFile(this.client, file, {
-        signal: controller.signal,
-      });
-      if (this.isCurrentRunAborted()) {
-        return fail({ code: "cancelled" }, INSPECT_CONTEXT);
-      }
-      if (!deleted.ok) {
-        this.onBackgroundFailure?.(
-          `could not delete the inspection's file "${INSPECT_RESULT_FILE_NAME}": ${deleted.reason}`,
-        );
-      }
-
-      const result = parseInspectResult(
-        new TextDecoder().decode(content.value),
-        id,
-      );
+      const result = parseInspectResult(text, id);
       if (result === undefined) {
         return fail(
           {
@@ -1482,10 +1470,78 @@ export class ProcPythonBackend implements ExecutionBackend {
       return { ok: true, value: result };
     } finally {
       signal?.removeEventListener("abort", stop);
+      controller.signal.removeEventListener("abort", stopJob);
       if (stopping !== undefined) await stopping;
       this.inspectController = undefined;
       this.guard.endSubmission();
     }
+  }
+
+  /**
+   * Reads an answer the inspect helper wrote to a file because it was too
+   * large for its chunks: listed, capped, fetched, then deleted. The delete
+   * is best-effort, like the environment probe's: the next answer
+   * overwrites the file, and its id tells the two apart.
+   */
+  private async readInspectFile(
+    signal: AbortSignal,
+  ): Promise<BackendResult<string>> {
+    const files = await listSessionFiles(this.client, this.session, {
+      signal,
+    });
+    if (!files.ok) return this.translate(files, INSPECT_CONTEXT, false);
+    const file = files.value.find(
+      (each) => each.name === INSPECT_RESULT_FILE_NAME,
+    );
+    if (file === undefined) {
+      return fail(
+        {
+          code: "backend-failed",
+          detail: `the inspection finished but left no "${INSPECT_RESULT_FILE_NAME}" file`,
+        },
+        INSPECT_CONTEXT,
+      );
+    }
+    if (exceedsCaptureCap(file)) {
+      return fail(
+        {
+          code: "backend-failed",
+          detail: `the inspection's answer is larger than the ${String(MAX_CAPTURE_BYTES)}-byte limit`,
+        },
+        INSPECT_CONTEXT,
+      );
+    }
+    const content = await readFileContent(this.client, file, {
+      signal,
+      maxBytes: MAX_CAPTURE_BYTES,
+    });
+    if (!content.ok) return this.translate(content, INSPECT_CONTEXT, false);
+
+    const deleted = await deleteSessionFile(this.client, file, { signal });
+    if (this.isCurrentRunAborted()) {
+      return fail({ code: "cancelled" }, INSPECT_CONTEXT);
+    }
+    if (!deleted.ok) {
+      this.onBackgroundFailure?.(
+        `could not delete the inspection's file "${INSPECT_RESULT_FILE_NAME}": ${deleted.reason}`,
+      );
+    }
+    return { ok: true, value: new TextDecoder().decode(content.value) };
+  }
+
+  /** The first lines of a finished job's log, for a failure report, or none
+   * if the log cannot be read. */
+  private async readJobLines(
+    job: ComputeJob,
+    signal: AbortSignal,
+  ): Promise<readonly string[]> {
+    const page = await readLogPage(this.client, job, {
+      start: 0,
+      limit: MAX_INSPECT_LOG_LINES,
+      timeoutSeconds: 1,
+      signal,
+    });
+    return page.ok ? page.value.lines.map((each) => each.line) : [];
   }
 
   /**
@@ -2069,10 +2125,13 @@ export class ProcPythonBackend implements ExecutionBackend {
 
   /**
    * Reads the snapshot the helper left (14c, Finding 14.11), or `undefined`
-   * if there is none to show. Every failure goes to
-   * {@link onBackgroundFailure} and none fails the run. Without the step's
-   * echo there is no sign the helper ran this job, so the macro variable is
-   * not read at all: it could hold an earlier run's snapshot.
+   * if there is none to show, with any values it sent back (14c-iii). One
+   * request reads the step's `SYSCC`, the snapshot and the values together
+   * (Finding 14.17). Every failure goes to {@link onBackgroundFailure} and
+   * none fails the run; values that cannot be read only lose themselves,
+   * not the snapshot. Without the step's echo there is no sign the helper
+   * ran this job, so nothing is read at all: what is there could be an
+   * earlier run's.
    */
   private async readVariablesSnapshot(
     signal: AbortSignal,
@@ -2088,17 +2147,10 @@ export class ProcPythonBackend implements ExecutionBackend {
       );
       return undefined;
     }
-    const failed = await this.readStepResult(
-      signal,
-      VARIABLES_SYSCC_NAME,
-      VARIABLES_STEP_LABEL,
-      lines,
-    );
-    if (failed !== undefined) return undefined;
-    const read = await readVariable(
+    const read = await readVariables(
       this.client,
       this.session,
-      VARIABLES_MACRO_NAME,
+      VARIABLES_PREFIX,
       { signal },
     );
     if (!read.ok) {
@@ -2109,14 +2161,31 @@ export class ProcPythonBackend implements ExecutionBackend {
       }
       return undefined;
     }
+    const failed = this.stepFailure(
+      read.value.get(VARIABLES_SYSCC_NAME),
+      VARIABLES_STEP_LABEL,
+      lines,
+    );
+    if (failed !== undefined) return undefined;
+    const value = read.value.get(VARIABLES_MACRO_NAME);
     const snapshot =
-      read.value === undefined ? undefined : parseVariablesSnapshot(read.value);
+      value === undefined ? undefined : parseVariablesSnapshot(value);
     if (snapshot === undefined) {
       this.onBackgroundFailure?.(
         `${VARIABLES_STEP_LABEL} was missing or not in the expected form, so this run's variables are not shown`,
       );
+      return undefined;
     }
-    return snapshot;
+    const sent = answerText(read.value, PREFETCH_PREFIX, PREFETCH_SLOTS);
+    if (sent.kind !== "text") return snapshot;
+    const values = parsePrefetchedValues(sent.text);
+    if (values === undefined) {
+      this.onBackgroundFailure?.(
+        "the values sent back with this run's variables were not in the expected form, so each opens with a job of its own",
+      );
+      return snapshot;
+    }
+    return { ...snapshot, values };
   }
 
   /**
@@ -2203,15 +2272,25 @@ export class ProcPythonBackend implements ExecutionBackend {
       );
       return undefined;
     }
-    if (result.value === undefined || result.value === SUCCESS_SYSCC) {
-      return undefined;
-    }
+    return this.stepFailure(result.value, label, lines);
+  }
 
+  /**
+   * {@link readStepResult}'s judgement of a `SYSCC` already read: `undefined`
+   * for success or an absent value, else a short description of the
+   * failure, reported in full with the step's log lines.
+   */
+  private stepFailure(
+    syscc: string | undefined,
+    label: string,
+    lines: readonly string[],
+  ): string | undefined {
+    if (syscc === undefined || syscc === SUCCESS_SYSCC) return undefined;
     const traceback = parseTraceback(lines, false);
     const failure =
-      traceback === undefined ? `SYSCC=${result.value}` : traceback.message;
+      traceback === undefined ? `SYSCC=${syscc}` : traceback.message;
     this.onBackgroundFailure?.(
-      [`${label} failed (SYSCC=${result.value}):`, ...lines].join("\n"),
+      [`${label} failed (SYSCC=${syscc}):`, ...lines].join("\n"),
     );
     return failure;
   }

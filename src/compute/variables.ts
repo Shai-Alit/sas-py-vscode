@@ -2,7 +2,8 @@
 // SPDX-License-Identifier: Apache-2.0
 
 /**
- * Session variables — the read `SYSCC` needs, and nothing else.
+ * Session variables — the read `SYSCC` needs, and the prefix read the
+ * Variables view's helpers answer through (14c-iii).
  *
  * **This module must never import `vscode`.**
  *
@@ -45,7 +46,7 @@ import {
   type ComputeResponse,
   type ComputeResult,
 } from "./client";
-import { contextFilter } from "./contexts";
+import { contextFilter, quoteFilterValue } from "./contexts";
 import { findLink } from "../wire/links";
 import { asSessionGone, type ComputeSession } from "./session";
 
@@ -109,6 +110,68 @@ export async function readVariable(
     );
   }
   return { ok: true, value };
+}
+
+/**
+ * The most items {@link readVariables} asks for in its one request. A
+ * collection's default page is smaller than the dozen variables the inspect
+ * helper can leave, so the limit is always sent.
+ */
+export const MAX_PREFIX_VARIABLES = 50;
+
+/**
+ * Reads every session variable whose name starts with `prefix`, in one
+ * request (14c-iii): a `startsWith` filter on the `variables` relation,
+ * which Finding 14.17 measured returning ten 60,000-byte values intact in
+ * one `GET`. Resolves a map from name to value.
+ *
+ * Each item's name is checked against the prefix again, as
+ * {@link readVariable} checks its match, and an item with no string value
+ * is left out rather than failing the read: the caller decides what an
+ * absent name means.
+ */
+export async function readVariables(
+  client: ComputeClient,
+  session: ComputeSession,
+  prefix: string,
+  options?: ReadVariableOptions,
+): Promise<ComputeResult<ReadonlyMap<string, string>>> {
+  const link = findLink(session.links, VARIABLES_REL);
+  if (link === undefined) {
+    return linkMissing(session.id, VARIABLES_REL);
+  }
+
+  const filter = encodeURIComponent(
+    `startsWith(name,${quoteFilterValue(prefix)})`,
+  );
+  const result = await client.send({
+    link: {
+      ...link,
+      href: withQuery(
+        withQuery(link.href, `filter=${filter}`),
+        `limit=${String(MAX_PREFIX_VARIABLES)}`,
+      ),
+    },
+    signal: options?.signal,
+  });
+  if (!result.ok) return asSessionGone(result);
+
+  const items = readItems(result.value);
+  if (items === undefined) {
+    return malformed(
+      result.value,
+      `${prefix}*`,
+      'and it carried no "items" array',
+    );
+  }
+  const values = new Map<string, string>();
+  for (const item of items) {
+    const name = readName(item);
+    const value = readValue(item);
+    if (name === undefined || value === undefined) continue;
+    if (name.startsWith(prefix)) values.set(name, value);
+  }
+  return { ok: true, value: values };
 }
 
 /** Adds a query parameter to an href, keeping any query already there. */

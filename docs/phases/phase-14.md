@@ -186,8 +186,11 @@ scrubbed from what is recorded here.
   14.14–14.15; manual items 14.13–14.20 pass;
   [PR #261](https://github.com/Shai-Alit/sas-py-vscode/pull/261), squash
   `8a8cbf5`, merged 2026-12-03).
-- ☐ 14c-iii — opening a variable made fast enough to use (Sean,
-  2026-12-03); scoping and probes to come.
+- ☑ 14c-iii — opening a variable made fast enough to use: the request
+  and answer travel as macro variables, values ride back with each run, a
+  cache per surface, plus a name filter, hide options, a right-click menu
+  and a column summary (ADR-0050 amended, Findings 14.16–14.21; manual
+  items 14.21–14.28 pass).
 - ☐ 14d — the SAS Libraries tree refreshed by every run, following the
   active editor's session (decided); probe P6 done (Finding 14.10).
 - ☐ 14e — Sean's concurrency decision, then its ADR.
@@ -598,6 +601,147 @@ job", so the slice amends that ADR. 14c-ii's two follow-ups (queueing inspection
 refreshing an open data viewer after a run) touch the same code and could
 join this slice.
 
+### 14c-iii — opening a variable made fast, 2026-12-03
+
+**Sean's choices** (2026-12-03, after the entry above): probes P11–P15
+approved; all four of the features below; neither of 14c-ii's two
+follow-ups (they stay follow-ups); values ride back with a run, but only a
+small amount, **64 KB a run**; sorting and the query **stay on the
+server**, with answers cached until the next run; and the new transport,
+amending ADR-0050. P11–P15 are written up as Findings 14.16–14.21.
+
+**Where the time went (Finding 14.16).** An inspection was a fileref
+write, a job whose end was found by draining its log, a `SYSCC` read and
+the four-request file read: about 3.2 s, of which Python was milliseconds.
+Opening a frame was three of them in a row.
+
+**The transport** ([ADR-0050](../adr/0050-variables-open-through-an-inspect-job.md)'s 2026-12-03 amendment):
+
+- The request rides in the job itself, as the job request's `variables`
+  (Finding 14.18), base64 of its JSON because `;` arrives as a space. The
+  `PYVINREQ` fileref is gone; only the fixed helper is uploaded, once per
+  connection.
+- The end of the job is a long poll on its `state` with the create
+  response's ETag (Finding 14.17), not a drain of its log. The log is read
+  only when the helper fails, for its traceback (at most 200 lines).
+- The answer and the step's `SYSCC` come back in macro variables,
+  `PYVIYA_IA0`…`PYVIYA_IA9`, 60,000 bytes each and counted in
+  `PYVIYA_IAN`, read together with one `startsWith` filter (Finding 14.17).
+  The helper never cuts next to a blank, as a precaution in case SAS trims
+  one from the end of a value (not probed). Past ten chunks the answer goes
+  to the file as before, and `PYVIYA_IAN` says `F`. The step clears all
+  eleven first, so a failed helper leaves no earlier answer to read.
+- Estimated from the findings, not yet timed end to end: a POST
+  (0.25 s), the long poll (about 0.5 s from the POST) and one read
+  (0.27 s), so about 1 s rather than 3.2 s. Manual item 14.21 times it by
+  eye.
+
+**Fewer inspections:**
+
+- **Values ride back with the run.** After the snapshot, 14c's helper
+  sends back, in name order, the children of each non-empty built-in
+  container and the description and first 100 rows of each pandas
+  DataFrame or Series (an `ndarray` only when the run already imported
+  pandas). It sends only whole values that fit in 64,000 bytes in all, two
+  60,000-byte chunks under `PYVIYA_VARSP`, and stops after 50 ms. One read
+  brings back the snapshot, its `SYSCC` and these values, where 14c made
+  two reads. A value that does not fit opens with a job, as before.
+  Serialising costs milliseconds at this size (Finding 14.21).
+- **A cache per surface** (`inspectCache.ts`). Every answer is kept until
+  the next run in the surface's session (see the adversarial pass below): a level of a container, a frame, a summary and
+  each page by sort, filter and start. It is seeded with the values the run
+  sent back. Answers about the value (`missing`, `changed` and the like)
+  and failed jobs are not kept. Its limit is 16 million characters of JSON,
+  with the oldest answers dropped first.
+- **Opening a frame is one job.** The `frame` answer carries its first
+  200 rows, and the data viewer serves any unsorted, unfiltered window
+  they cover. A sort, a filter or a scroll past them pages from pandas,
+  through the cache.
+
+**The features:**
+
+- **A name filter** over the sidebar and every container tab. It keeps
+  names containing the text, ignoring case, and shows *3 of 41*.
+- **Hide options** in the sidebar: names starting with `_`, and functions
+  and classes (built-in functions, methods, classes, `functools.partial`,
+  and ABC and Enum classes, by their type). Kept across sessions in global
+  state. Both run in the webview; the host only stores the choice.
+- **A right-click menu** on a row, through VS Code's `webview/context`
+  menu: **Copy Name**, **Copy Value** (the short value the row shows) and,
+  on a frame, **Show Column Summary**. The commands are hidden from the
+  Command Palette. A tab's row is found again by the tab's own scope id
+  and the row's position. The summary is refused while a run is going, or
+  when the tab's listing is out of date.
+- **A column summary** (`summary` request, `summarySource.ts`), opened in
+  the data viewer: for each column (up to 1,000), its dtype, non-null and
+  null counts; for numbers, min, max, mean and standard deviation; for
+  booleans, categoricals and strings, distinct values and the most
+  frequent; for dates and durations, min and max. An `object` column gets
+  counts only, because anything more would compare user objects. Sorting
+  and the column-name filter run locally.
+
+Two bugs were found while writing the tests and fixed: a descending sort
+of the summary put empty cells first, and a frame viewer whose `open`
+failed answered later pages from its (empty) first rows instead of
+failing.
+
+Tests: `compute-job.test.ts` (`awaitJobEnd`; `createJob`'s `variables`
+and ETag), `compute-variables.test.ts` (`readVariables`),
+`backend-variable-inspect.test.ts` (the step, the base64 request,
+first rows, summaries, prefetched values, `answerText`), a rewritten
+`ProcPythonBackend` inspect suite (chunks, the file fallback, a failed
+helper's log, a request too long for a job, an abort during the long
+poll) and new snapshot cases for the sent-back values,
+`variables-inspect-cache.test.ts`, `variables-summary-model.test.ts`, the
+model and webview-model suites, and the integration tier: both helpers
+under a real Python (chunking, the file fallback, summaries, the 64 KB
+budget, a DataFrame's first 100 rows, still no user code called), the
+first-rows window, the summary source, a tab's scope and row lookup, and
+the sidebar's options and menu contributions.
+
+`npm run verify` green (2,471 unit; coverage 96.94/96.39/96.37/96.94);
+integration tier green (738 passing, pandas 3.0.3).
+
+**The adversarial pass** (Sean's, from the cowork clone, 2026-12-03)
+raised two findings worth fixing and four small ones. Each was checked
+against the code and all six were real; all are folded in:
+
+- **A cache shared one interpreter but was reset per surface.** Every
+  notebook on a profile shares one backend (ADR-0035), but a run's end
+  replaced only its own surface's cache, so after notebook A changed `df`,
+  notebook B opened the old `df` with no job, and a scroll past its first
+  rows paged the new one under the same signature. Now every other surface
+  on the run's backend takes the run's new cache and is told its namespace
+  changed, which marks its container tabs out of date (`model.ts`'s
+  `sharing`). Run File's own session is untouched.
+- **The 50 ms limit on sent-back values was checked only between values.**
+  A frame thousands of columns wide was described in full, its `dtypes`
+  rebuilt for every column, before being dropped for not fitting. A frame
+  whose columns times first rows cannot fit the room left, at 50 bytes a
+  column and 2 a cell (lower bounds), is now skipped before anything
+  describes it, and `columns()` reads `dtypes` once.
+- An inspection that left no answer while `SYSCC` said nothing failed now
+  reads the job's log, sends it to the log channel and reports its
+  traceback, rather than a bare "left no answer".
+- A job's `canceled` state is compared lower-cased, as `isTerminal` reads
+  it.
+- The inspect step clears `PYVIYA_IACC` too, so every answer variable is
+  cleared first, as its comment says.
+- A categorical column's summary counts its integer codes, so categories
+  that are user objects are never hashed or compared; the "never calls
+  user code" rule now holds for summaries without qualification.
+
+Also noted, not new: an inspection holds the busy guard until it ends or
+is cancelled, and `awaitJobEnd` has no time limit of its own, so a slow
+filter or a summary of a very large frame keeps the session busy until the
+user cancels. That was true with the log drain too; unchanged here.
+
+After the fixes: `npm run verify` green (2,474 unit; coverage
+96.95/96.39/96.38/96.95); integration tier green (740 passing). Manual
+item 14.28 was added for the shared cache (two notebooks on one
+profile). Manual items 14.21–14.28 pass (Sean, 2026-12-04), so the
+branch goes to its pull request.
+
 ---
 
 ## Probe findings
@@ -893,3 +1037,90 @@ variable cap, so the answer travels as a file. Not settled: object columns
 with large values, frames hundreds of columns wide, frames past about 10 M
 rows, and a page while the session is busy (it would queue, Finding 14.3;
 14c-ii refuses instead).
+
+### Finding 14.16 — An inspection's 3.2 s is round trips, not Python (2026-12-03)
+
+**Observed** (probe P11, Sean's approval, two throwaway `SAS Studio compute
+context` sessions, both deleted afterwards, read back `404`). A small `GET`
+takes 0.25–0.28 s. A job's floor, its POST plus draining its log until it
+is terminal, is 1.05–1.12 s for a SAS-only `%put` and 0.99–1.03 s for a
+PROC PYTHON `pass` (POST 0.25 s, the drain 0.75–0.85 s, four requests).
+14c-ii's inspection shape (the job writing a 19.5 KB answer file, then the
+`SYSCC` read, `getFiles`, `getDirectoryMembers`, `getFile`, the file's
+properties and its delete) took 2.69–2.74 s. The fileref's ETag `GET` and
+`PUT` before the job, not timed, add about 0.5 s more by the floor.
+
+**What this establishes.** Python's share of an inspection is
+milliseconds (Findings 14.14, 14.21); the time is about ten requests at a
+quarter of a second each. Cutting requests, not Python, is what makes
+opening a variable fast.
+
+### Finding 14.17 — A job's end is one long poll, and many macro variables are one read (2026-12-03)
+
+**Documented:** the job's `state` supports `wait` with `If-None-Match`; the
+`variables` collection takes a `filter`.
+
+**Observed** (P11, same sessions). `GET state?wait=5` with
+`If-None-Match` set to the ETag the job's `POST` returned answered
+`completed` 0.50–0.68 s after the POST, in one `GET`. `variables` with
+`filter=in(name,'A','B')` returned both in one `GET` (0.27 s), and
+`filter=startsWith(name,'PYVV')&limit=50` returned ten 60,000-byte values,
+all intact, in one `GET` (0.72 s).
+
+**What this establishes.** A job's end needs no log drain, and an answer
+split across up to ten macro variables, with its `SYSCC` beside it, is one
+read. Agrees with the documentation; `wait` without `If-None-Match` was
+already known to be inert (Finding 28).
+
+### Finding 14.18 — A job request's `variables` sets macro variables, but `;` arrives as a space (2026-12-03)
+
+**Documented:** a job request may carry `variables`, name–value pairs set
+as macro variables before the code runs.
+
+**Observed** (P13, same sessions). `variables: {"PYVREQ": value}` was
+accepted, and `SAS.symget("PYVREQ")` read it back. Compared code point by
+code point, `"`, `'`, `&`, `%`, `é`, `%nrstr(x)` and `%let` arrived intact;
+`;` arrived as a space. `%length` counts bytes (30,000 characters with an
+`é` measured 35,000).
+
+**What this establishes.** A request can travel inside its job, with no
+fileref write first, provided it avoids `;`. 14c-iii sends base64, which
+has none. Not settled: the largest value a job request accepts (14c-iii
+stays under 60,000 characters).
+
+### Finding 14.19 — The job log is no channel for an answer (2026-12-03)
+
+**Observed** (P12, same sessions). `print()` lines wrap at 121–123
+characters in the job log. Reading 1 MB of printed output took 27.9 s and
+5 MB took 143 s (`limit=1000` a page); one log `GET` with `limit=5000` took
+0.78 s and with `limit=20000` 1.89 s. A 15 KB JSON answer printed as tagged
+100-character lines reassembled exactly.
+
+**What this establishes.** Printing an answer works but costs far more
+than macro variables or a file past a few kilobytes, so the log is read
+only for a failed helper's traceback.
+
+### Finding 14.20 — A session answers reads while a job runs in it (2026-12-03)
+
+**Observed** (P14, same sessions). During an 8 s job in the same session,
+a `variables` read took 0.29 s, `getFiles` 0.27 s,
+`getDirectoryMembers` 0.29 s and a 200 KB `getFile` 0.49 s, each while the
+job's state read `running`.
+
+**What this establishes.** Reading what one job left does not wait for the
+next job in the same session, as Finding 13.23 found for a library
+listing. 14c-iii does not rely on it yet (each read
+finishes before the guard is released); it matters for 14e.
+
+### Finding 14.21 — Serialising a page costs milliseconds; a whole frame does not (2026-12-03)
+
+**Observed** (P15, same sessions, pandas 3, 20 columns). The first 100
+rows: 1.2–1.8 ms (about 19.5 KB) at any frame size. The whole frame: 1,000
+rows 3.5 ms (195 KB), 10,000 rows 21 ms (2 MB), 100,000 rows 200 ms
+(20 MB), 1,000,000 rows 1.93 s (198 MB). A 1,000-key dict 0.1 ms (13 KB); a
+100,000-item list 5 ms (689 KB).
+
+**What this establishes.** Sending a frame's first rows, or a small
+container, back with each run costs a run nothing it would notice; sending
+whole frames would not, and would not fit a macro variable anyway. Hence
+14c-iii's 64 KB budget.

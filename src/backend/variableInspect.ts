@@ -3,36 +3,42 @@
 
 /**
  * Looking inside one value a run left (14c-ii, ADR-0050): a container's
- * children, a DataFrame's columns, or a page of its rows.
+ * children, a DataFrame's columns, a page of its rows, or a summary of its
+ * columns.
  *
  * **This module must never import `vscode`.** `procPython.ts` is its one
  * caller, as it is `./variablesSnapshot.ts`'s.
  *
  * Each inspection is one small job in the session that holds the namespace.
  * A fixed helper, {@link INSPECT_SOURCE}, is uploaded once per connection.
- * The request is JSON in a second fileref, rewritten each time, and the
- * helper finds it through a macro variable holding that fileref's absolute
- * path, as the cell runner finds its cell (Finding 13.19: the working
- * directory is the user's to change). It writes its answer beside the
- * request, as {@link INSPECT_RESULT_FILE_NAME}, where the session's
- * `getFiles` directory lists it (Finding 14.12). A file, not a macro
- * variable, because a page of rows is past Finding 14.11's cap (probe P10,
- * Finding 14.15).
+ * Since 14c-iii (ADR-0050's amendment) nothing else is written before the
+ * job and nothing is listed after it:
+ *
+ * - **The request travels with the job**, as the macro variable
+ *   {@link INSPECT_REQUEST_NAME} in the job request's own `variables`
+ *   (Finding 14.18). It is base64 of the JSON, because the one character
+ *   that does not survive that trip is `;`, which base64 never holds.
+ * - **The answer comes back in macro variables** under
+ *   {@link INSPECT_ANSWER_PREFIX}, with the step's `SYSCC`, all read in one
+ *   request (`./helperProtocol.ts`, Finding 14.17). Only an answer past
+ *   {@link MAX_ANSWER_CHUNKS} chunks goes to a file,
+ *   {@link INSPECT_RESULT_FILE_NAME}, beside the helper's own fileref, where
+ *   the session's `getFiles` directory lists it (Finding 14.12). The
+ *   helper finds that folder through the fileref's absolute path, as the
+ *   cell runner finds its cell (Finding 13.19: the working directory is the
+ *   user's to change).
+ *
+ * Its rules are 14c-ii's:
  *
  * - **The request is data.** The global's name, the path, the sort and the
  *   filter reach Python only as JSON the fixed helper parses. Nothing is
  *   spliced into Python source.
- * - **It never calls user code**, by 14c's rules (`./variablesSnapshot.ts`):
- *   types by identity, names through `type`'s own descriptors, and children
- *   only of built-in containers matched exactly. A frame's cells are
- *   written only from built-in values, pandas' and NumPy's own scalars, and
- *   the standard library's dates and decimals; anything else is
- *   `<TypeName>`. An object column is sorted by those same stand-ins, so a
- *   user `__lt__` is never called either. The one exception is the filter:
- *   `DataFrame.query()` runs the expression the user typed.
+ * - **It never calls user code**, by `./helperProtocol.ts`'s
+ *   `VALUE_SOURCE`. The one exception is the filter: `DataFrame.query()`
+ *   runs the expression the user typed.
  * - **A stale answer cannot pass for a fresh one.** The request carries an
- *   id the answer must echo, so a file an earlier inspection left, or a
- *   helper that failed before writing, is never read as this one's answer.
+ *   id the answer must echo. The step also clears every answer variable
+ *   before the helper runs.
  * - **Its step cannot change the session's `SYSCC`.** It saves `SYSCC`
  *   first and puts it back last, as the Variables step does.
  */
@@ -41,263 +47,95 @@ import {
   type FrameColumn,
   type InspectRequest,
   type InspectResult,
+  type PrefetchedValue,
+  type SummaryColumn,
   type VariableEntry,
 } from "./backend";
-import { DESCRIBE_SOURCE, toVariableEntry } from "./variablesSnapshot";
+import {
+  DESCRIBE_SOURCE,
+  FILE_ANSWER_MARK,
+  isCount,
+  isRecord,
+  MAX_PAGE_ROWS,
+  SEND_SOURCE,
+  toVariableEntry,
+  VALUE_SOURCE,
+} from "./helperProtocol";
+
+export { MAX_CHILDREN, MAX_PAGE_ROWS } from "./helperProtocol";
 
 /** The fileref the helper is uploaded to. Outside the `PYnnnnnn` range
  * `procPython.ts` counts, like `PYVVARS`. */
 export const INSPECT_FILEREF_NAME = "PYVINSP";
 
-/** The fileref each request is written to. */
-export const INSPECT_REQUEST_FILEREF_NAME = "PYVINREQ";
+/** The macro variable the job request sets to the request (base64 JSON). */
+export const INSPECT_REQUEST_NAME = "PYVIYA_IRQ";
 
-/** The file the helper writes its answer to, beside the request. Not an
- * extension or name ADR-0019's capture recognises (`richOutput.ts`), so a
- * copy left behind never shows up as a run's output. */
+/** The prefix every variable of the answer is named under: its chunks, its
+ * count and the step's `SYSCC`. `procPython.ts` reads them in one request. */
+export const INSPECT_ANSWER_PREFIX = "PYVIYA_IA";
+
+/** The macro variable the helper step's `SYSCC` is saved in. Under
+ * {@link INSPECT_ANSWER_PREFIX}, so it arrives with the answer. */
+export const INSPECT_SYSCC_NAME = `${INSPECT_ANSWER_PREFIX}CC`;
+
+/** The most chunks an answer is sent in (600,000 bytes) before it goes to a
+ * file. Ten were read back intact in one request (Finding 14.17). */
+export const MAX_ANSWER_CHUNKS = 10;
+
+/** The file an answer too large for its chunks is written to, beside the
+ * helper's fileref. Not an extension or name ADR-0019's capture recognises
+ * (`richOutput.ts`), so a copy left behind never shows up as a run's
+ * output. */
 export const INSPECT_RESULT_FILE_NAME = "pyviya_inspect.json";
 
-/** The macro variable holding the request fileref's absolute path. */
-const REQUEST_PATH_NAME = "PYVIYA_INSPREQ";
+/** The longest encoded request the job request carries. A macro variable
+ * holds 65,534 bytes (Finding 14.11); only a filter typed that long could
+ * get near it. */
+export const MAX_REQUEST_CHARACTERS = 60_000;
+
+/** The macro variable holding the helper fileref's absolute path. */
+const HELPER_PATH_NAME = "PYVIYA_IPATH";
 
 /** The macro variable the session's `SYSCC` is held in while the helper
  * runs. */
 const USER_SYSCC_NAME = "PYVIYA_INSPUSERCC";
 
-/** The macro variable the helper step's `SYSCC` is saved in. */
-export const INSPECT_SYSCC_NAME = "PYVIYA_INSPCC";
-
 /** The helper's own function, removed from `globals()` when it ends. */
 const HELPER_FUNCTION_NAME = "_pyviya_inspect";
 
-/** The most children one listing returns. The rest are counted. */
-export const MAX_CHILDREN = 1_000;
-
-/** The most rows one page returns, whatever the request asks. */
-export const MAX_PAGE_ROWS = 1_000;
-
-/** The characters a text cell is cut to. */
-const MAX_CELL_CHARACTERS = 1_000;
-
-/** The largest integer a JSON number carries exactly into JavaScript. A
- * larger one is sent as text. */
-const MAX_EXACT_INTEGER = Number.MAX_SAFE_INTEGER;
-
-/**
- * The helper. Python source lines, as uploaded.
- *
- * `resolve` walks the path through exact built-in containers only. `frame`
- * turns a DataFrame, a Series or a 1-D or 2-D `ndarray` into a DataFrame;
- * an `ndarray` needs pandas, imported then and not before. `cell` reduces
- * one value to a JSON scalar, and a column's label to text. `sort_key` is
- * what an object column sorts by; a categorical sorts by its categories'
- * order, as pandas does. A page that starts past the end is empty.
- */
+/** The helper. Python source lines, as uploaded. */
 export const INSPECT_SOURCE: readonly string[] = [
   `def ${HELPER_FUNCTION_NAME}():`,
-  "    import datetime, decimal, hashlib, json, os",
+  "    import base64, datetime, decimal, hashlib, json, os",
   ...DESCRIBE_SOURCE,
-  "    class Refused(Exception):",
-  "        pass",
-  "    def failure(error):",
-  "        try:",
-  '            return (text(name_of(type(error))) + ": " + str(error))[:500]',
-  "        except Exception:",
-  "            return text(name_of(type(error)))",
-  `    request_path = SAS.symget("${REQUEST_PATH_NAME}").strip()`,
-  '    with open(request_path, "rb") as handle:',
-  '        request = json.loads(handle.read().decode("utf-8"))',
-  "    def count(value, top):",
-  "        if type(value) is not int or value < 0 or value > top:",
-  '            raise Refused("missing")',
-  "        return value",
-  "    def resolve(path):",
-  '        name = path["name"]',
-  "        if type(name) is not str:",
-  '            raise Refused("missing")',
-  "        found = False",
-  "        for key, value in list(globals().items()):",
-  "            if type(key) is str and key == name:",
-  "                found = True",
-  "                break",
-  "        if not found:",
-  '            raise Refused("missing")',
-  "        trail = [name]",
-  '        for step in path["steps"]:',
-  "            kind = type(value)",
-  "            if kind is dict:",
-  "                items = list(value.items())",
-  "            elif kind is list or kind is tuple or kind is set or kind is frozenset:",
-  "                items = list(value)",
-  "            else:",
-  '                raise Refused("not-container")',
-  "            step = count(step, len(items) - 1)",
-  "            if kind is dict:",
-  "                key, value = items[step]",
-  "                trail.append(short(key, 60, 0))",
-  "            else:",
-  "                value = items[step]",
-  '                trail.append(("[%d]" if kind is list or kind is tuple else "#%d") % step)',
-  "        return value, trail",
-  "    def children(value, trail):",
-  "        kind = type(value)",
-  "        if kind is dict:",
-  "            pairs = ((short(key, 60, 0), item) for key, item in value.items())",
-  "        elif kind is list or kind is tuple:",
-  '            pairs = (("[%d]" % n, item) for n, item in enumerate(value))',
-  "        elif kind is set or kind is frozenset:",
-  '            pairs = (("#%d" % n, item) for n, item in enumerate(value))',
-  "        else:",
-  '            raise Refused("not-container")',
-  "        entries = []",
-  "        for label, item in pairs:",
-  `            if len(entries) == ${String(MAX_CHILDREN)}:`,
-  "                break",
-  "            entries.append(describe(label, item))",
-  '        return {"kind": "children", "trail": trail, "type": text(qualname_of(kind)), "entries": entries, "omitted": len(value) - len(entries)}',
-  "    def frame(value):",
-  "        kind = type(value)",
-  "        module = text(module_of(kind))",
-  "        kind_name = text(name_of(kind))",
-  '        if module == "pandas" or module.startswith("pandas."):',
-  '            if kind_name == "DataFrame":',
-  "                return value",
-  '            if kind_name == "Series":',
-  "                return value.to_frame()",
-  '        if module == "numpy" and kind_name == "ndarray" and (value.ndim == 1 or value.ndim == 2):',
-  "            import pandas",
-  "            return pandas.DataFrame(value)",
-  '        raise Refused("not-frame")',
-  "    def numeric(dtype):",
-  "        import pandas.api.types as kinds",
-  "        return bool(kinds.is_numeric_dtype(dtype) and not kinds.is_bool_dtype(dtype))",
-  "    def label(item):",
-  "        if type(item) is str:",
-  "            return item",
-  "        value = cell(item)",
-  '        return "" if value is None else value if type(value) is str else str(value)',
-  "    def columns(table):",
-  "        index = table.index",
-  "        found = []",
-  "        for n in range(index.nlevels):",
-  "            level = index.get_level_values(n)",
-  "            name = index.names[n]",
-  '            found.append({"field": "i%d" % n, "label": "" if name is None else label(name), "dtype": str(level.dtype), "numeric": numeric(level.dtype)})',
-  "        for n in range(table.shape[1]):",
-  "            dtype = table.dtypes.iloc[n]",
-  '            found.append({"field": "c%d" % n, "label": label(table.columns[n]), "dtype": str(dtype), "numeric": numeric(dtype)})',
-  "        return found",
-  "    def signature(found):",
-  '        described = json.dumps([[column["field"], column["label"], column["dtype"]] for column in found])',
-  '        return hashlib.sha256(described.encode("utf-8")).hexdigest()',
-  "    def series_of(table, field):",
-  '        if type(field) is not str or len(field) < 2 or field[0] not in "ic" or not field[1:].isdigit():',
-  '            raise Refused("changed")',
-  "        n = int(field[1:])",
-  '        if field[0] == "i":',
-  "            if n >= table.index.nlevels:",
-  '                raise Refused("changed")',
-  "            return table.index.get_level_values(n)",
-  "        if n >= table.shape[1]:",
-  '            raise Refused("changed")',
-  "        return table.iloc[:, n]",
-  "    def cell(value, depth=0):",
-  "        kind = type(value)",
-  "        if value is None or kind is bool:",
-  "            return value",
-  "        if kind is str:",
-  `            return value if len(value) <= ${String(MAX_CELL_CHARACTERS)} else value[:${String(MAX_CELL_CHARACTERS)}] + "…"`,
-  "        if kind is int:",
-  `            return value if -${String(MAX_EXACT_INTEGER)} <= value <= ${String(MAX_EXACT_INTEGER)} else short(value, 100, 0)`,
-  "        if kind is float:",
-  "            if value != value:",
-  "                return None",
-  '            return repr(value) if value in (float("inf"), float("-inf")) else value',
-  "        if one_of(kind, (datetime.datetime, datetime.date, datetime.time, datetime.timedelta, decimal.Decimal)):",
-  "            return str(value)",
-  "        module = text(module_of(kind))",
-  "        kind_name = text(name_of(kind))",
-  '        if module == "numpy" or module.startswith("numpy."):',
-  '            if kind_name == "datetime64" or kind_name == "timedelta64":',
-  "                return None if value != value else str(value)",
-  '            if depth == 0 and kind_name != "ndarray" and hasattr(type(value), "item"):',
-  "                try:",
-  "                    return cell(value.item(), 1)",
-  "                except Exception:",
-  "                    pass",
-  '        if module == "pandas" or module.startswith("pandas."):',
-  '            if kind_name == "NaTType" or kind_name == "NAType":',
-  "                return None",
-  '            if kind_name in ("Timestamp", "Timedelta", "Period", "Interval"):',
-  "                return str(value)",
-  "        return short(value, 100, 0)",
-  "    def sort_key(value):",
-  "        kind = type(value)",
-  "        if value is None or kind is bool or kind is int or kind is float or kind is str:",
-  "            return value",
-  "        if kind is decimal.Decimal:",
-  "            try:",
-  "                return float(value)",
-  "            except Exception:",
-  "                pass",
-  "        return cell(value)",
-  "    def rows(table, request):",
-  '        if signature(columns(table)) != request["signature"]:',
-  '            raise Refused("changed")',
-  '        query = request["query"]',
-  "        if type(query) is not str:",
-  '            raise Refused("missing")',
-  "        if query.strip():",
-  "            try:",
-  "                table = table.query(query, local_dict={}, global_dict=globals())",
-  "            except Exception as error:",
-  '                raise Refused("query", failure(error))',
-  '        order = request["sort"]',
-  "        if order:",
-  "            import pandas",
-  "            keys = {}",
-  "            ascending = []",
-  "            for n, item in enumerate(order):",
-  '                series = pandas.Series(series_of(table, item["field"]), copy=False).reset_index(drop=True)',
-  '                if str(series.dtype) == "category":',
-  "                    codes = series.cat.codes",
-  "                    series = codes.where(codes >= 0)",
-  "                elif series.dtype == object:",
-  "                    series = series.map(sort_key)",
-  '                keys["k%d" % n] = series',
-  '                ascending.append(not item["descending"])',
-  "            try:",
-  '                positions = pandas.DataFrame(keys).sort_values(by=list(keys), ascending=ascending, kind="stable", na_position="last").index',
-  "            except Exception as error:",
-  '                raise Refused("sort", failure(error))',
-  "            table = table.iloc[positions]",
-  `        start = min(count(request["start"], ${String(MAX_EXACT_INTEGER)}), len(table))`,
-  `        limit = count(request["limit"], ${String(MAX_PAGE_ROWS)})`,
-  "        page = table.iloc[start:start + limit]",
-  "        fields = [page.index.get_level_values(n).tolist() for n in range(page.index.nlevels)]",
-  "        fields += [page.iloc[:, n].tolist() for n in range(page.shape[1])]",
-  "        cells = [[cell(field[row]) for field in fields] for row in range(len(page))]",
-  '        return {"kind": "rows", "rows": cells, "count": len(table)}',
+  ...VALUE_SOURCE,
+  ...SEND_SOURCE,
+  `    encoded = SAS.symget("${INSPECT_REQUEST_NAME}").strip()`,
+  '    request = json.loads(base64.b64decode(encoded).decode("utf-8"))',
   "    try:",
-  '        path = request["path"]',
-  "        value, trail = resolve(path)",
-  '        if request["kind"] == "children":',
+  '        value, trail = resolve(request["path"])',
+  '        kind = request["kind"]',
+  '        if kind == "children":',
   "            result = children(value, trail)",
+  '        elif kind == "frame":',
+  `            result = frame_answer(value, trail, count(request.get("firstRows", 0), ${String(MAX_PAGE_ROWS)}))`,
+  '        elif kind == "summary":',
+  "            result = summary(value, trail)",
   "        else:",
-  "            table = frame(value)",
-  '            if request["kind"] == "frame":',
-  "                found = columns(table)",
-  '                result = {"kind": "frame", "trail": trail, "type": text(qualname_of(type(value))), "columns": found, "rowCount": len(table), "signature": signature(found)}',
-  "            else:",
-  "                result = rows(table, request)",
+  "            result = rows(frame(value), request)",
   "    except Refused as refused:",
   '        result = {"kind": "error", "reason": refused.args[0]}',
   "        if len(refused.args) > 1:",
   '            result["detail"] = refused.args[1]',
   '    result["format"] = 1',
   '    result["id"] = request["id"]',
-  `    with open(os.path.join(os.path.dirname(request_path), "${INSPECT_RESULT_FILE_NAME}"), "w", encoding="ascii") as handle:`,
-  "        json.dump(result, handle, ensure_ascii=True, allow_nan=False)",
+  '    answer = json.dumps(result, ensure_ascii=True, allow_nan=False, separators=(",", ":"))',
+  `    if not send("${INSPECT_ANSWER_PREFIX}", answer, ${String(MAX_ANSWER_CHUNKS)}):`,
+  `        folder = os.path.dirname(SAS.symget("${HELPER_PATH_NAME}").strip())`,
+  `        with open(os.path.join(folder, "${INSPECT_RESULT_FILE_NAME}"), "w", encoding="ascii") as handle:`,
+  "            handle.write(answer)",
+  `        SAS.symput("${INSPECT_ANSWER_PREFIX}N", "${FILE_ANSWER_MARK}")`,
   "try:",
   `    ${HELPER_FUNCTION_NAME}()`,
   "finally:",
@@ -312,11 +150,19 @@ export const INSPECT_BYTES: Uint8Array = new TextEncoder().encode(
 /**
  * The inspection job's statements, after `procPython.ts`'s syntax-check
  * recovery. `SYSCC` is saved before the helper and put back after it, so an
- * inspection never changes what the next run reads.
+ * inspection never changes what the next run reads. Every answer variable
+ * is cleared first, so a helper that fails leaves none of an earlier
+ * answer to be read as this one's.
  */
 export const INSPECT_STEP: readonly string[] = [
   `%let ${USER_SYSCC_NAME}=&syscc;`,
-  `%let ${REQUEST_PATH_NAME}=%sysfunc(pathname(${INSPECT_REQUEST_FILEREF_NAME}));`,
+  `%let ${INSPECT_SYSCC_NAME}=;`,
+  `%let ${INSPECT_ANSWER_PREFIX}N=;`,
+  ...Array.from(
+    { length: MAX_ANSWER_CHUNKS },
+    (_, n) => `%let ${INSPECT_ANSWER_PREFIX}${String(n)}=;`,
+  ),
+  `%let ${HELPER_PATH_NAME}=%sysfunc(pathname(${INSPECT_FILEREF_NAME}));`,
   "%let syscc=0;",
   `proc python infile=${INSPECT_FILEREF_NAME};`,
   "run;",
@@ -324,12 +170,16 @@ export const INSPECT_STEP: readonly string[] = [
   `%let syscc=&${USER_SYSCC_NAME};`,
 ];
 
-/** The request file's bytes: `request` plus the `id` the answer must echo. */
+/**
+ * The value the job request sets {@link INSPECT_REQUEST_NAME} to: base64 of
+ * `request` plus the `id` the answer must echo.
+ */
 export function encodeInspectRequest(
   request: InspectRequest,
   id: string,
-): Uint8Array {
-  return new TextEncoder().encode(JSON.stringify({ ...request, id }));
+): string {
+  const bytes = new TextEncoder().encode(JSON.stringify({ ...request, id }));
+  return Buffer.from(bytes).toString("base64");
 }
 
 /**
@@ -357,11 +207,53 @@ export function parseInspectResult(
       return toFrame(parsed);
     case "rows":
       return toRows(parsed);
+    case "summary":
+      return toSummary(parsed);
     case "error":
       return toFailure(parsed);
     default:
       return undefined;
   }
+}
+
+/**
+ * Parses the values a run sent back with its snapshot (14c-iii,
+ * `./variablesSnapshot.ts`), or `undefined` if any is not in the expected
+ * form: each a global's name with a container's children or a frame's
+ * description and first rows.
+ */
+export function parsePrefetchedValues(
+  text: string,
+): readonly PrefetchedValue[] | undefined {
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(text);
+  } catch {
+    return undefined;
+  }
+  if (!isRecord(parsed) || parsed.format !== 1) return undefined;
+  const { values } = parsed;
+  if (!Array.isArray(values)) return undefined;
+  const checked: PrefetchedValue[] = [];
+  for (const item of values as readonly unknown[]) {
+    if (!isRecord(item) || typeof item.name !== "string") return undefined;
+    const { result } = item;
+    if (!isRecord(result)) return undefined;
+    const parsedResult =
+      result.kind === "children"
+        ? toChildren(result)
+        : result.kind === "frame"
+          ? toFrame(result)
+          : undefined;
+    if (
+      parsedResult === undefined ||
+      (parsedResult.kind !== "children" && parsedResult.kind !== "frame")
+    ) {
+      return undefined;
+    }
+    checked.push({ name: item.name, result: parsedResult });
+  }
+  return checked;
 }
 
 function toChildren(
@@ -382,7 +274,7 @@ function toChildren(
 }
 
 function toFrame(parsed: Record<string, unknown>): InspectResult | undefined {
-  const { trail, type, columns, rowCount, signature } = parsed;
+  const { trail, type, columns, rowCount, signature, firstRows } = parsed;
   if (
     !isTrail(trail) ||
     typeof type !== "string" ||
@@ -407,21 +299,79 @@ function toFrame(parsed: Record<string, unknown>): InspectResult | undefined {
     }
     checked.push({ field, label, dtype, numeric });
   }
-  return { kind: "frame", trail, type, columns: checked, rowCount, signature };
+  if (firstRows !== undefined && !isRowList(firstRows, checked.length)) {
+    return undefined;
+  }
+  return {
+    kind: "frame",
+    trail,
+    type,
+    columns: checked,
+    rowCount,
+    signature,
+    ...(firstRows === undefined
+      ? {}
+      : { firstRows: firstRows as readonly (readonly unknown[])[] }),
+  };
 }
 
 function toRows(parsed: Record<string, unknown>): InspectResult | undefined {
   const { rows, count } = parsed;
-  if (!isCount(count) || !Array.isArray(rows)) return undefined;
-  for (const row of rows as readonly unknown[]) {
-    if (!Array.isArray(row)) return undefined;
-    if (!(row as readonly unknown[]).every(isCell)) return undefined;
-  }
+  if (!isCount(count) || !isRowList(rows)) return undefined;
   return {
     kind: "rows",
     rows: rows as readonly (readonly unknown[])[],
     count,
   };
+}
+
+const SUMMARY_COUNTS = ["count", "nulls", "unique"] as const;
+const SUMMARY_CELLS = ["min", "max", "mean", "std", "top"] as const;
+
+function toSummary(parsed: Record<string, unknown>): InspectResult | undefined {
+  const { trail, type, rowCount, columns, omitted } = parsed;
+  if (
+    !isTrail(trail) ||
+    typeof type !== "string" ||
+    !isCount(rowCount) ||
+    !isCount(omitted) ||
+    !Array.isArray(columns)
+  ) {
+    return undefined;
+  }
+  const checked: SummaryColumn[] = [];
+  for (const item of columns as readonly unknown[]) {
+    if (!isRecord(item)) return undefined;
+    const { field, label, dtype, error } = item;
+    if (
+      typeof field !== "string" ||
+      typeof label !== "string" ||
+      typeof dtype !== "string" ||
+      (error !== undefined && typeof error !== "string")
+    ) {
+      return undefined;
+    }
+    let column: SummaryColumn = {
+      field,
+      label,
+      dtype,
+      ...(error === undefined ? {} : { error }),
+    };
+    for (const key of SUMMARY_COUNTS) {
+      const value = item[key];
+      if (value === undefined) continue;
+      if (!isCount(value)) return undefined;
+      column = { ...column, [key]: value };
+    }
+    for (const key of SUMMARY_CELLS) {
+      const value = item[key];
+      if (value === undefined) continue;
+      if (!isCell(value)) return undefined;
+      column = { ...column, [key]: value };
+    }
+    checked.push(column);
+  }
+  return { kind: "summary", trail, type, rowCount, columns: checked, omitted };
 }
 
 const FAILURE_REASONS = new Set([
@@ -454,6 +404,18 @@ function isTrail(value: unknown): value is readonly string[] {
   );
 }
 
+/** Rows of cells; each `width` cells long when a width is given. */
+function isRowList(value: unknown, width?: number): boolean {
+  if (!Array.isArray(value)) return false;
+  for (const row of value as readonly unknown[]) {
+    if (!Array.isArray(row)) return false;
+    const cells = row as readonly unknown[];
+    if (width !== undefined && cells.length !== width) return false;
+    if (!cells.every(isCell)) return false;
+  }
+  return true;
+}
+
 function isCell(value: unknown): boolean {
   return (
     value === null ||
@@ -461,12 +423,4 @@ function isCell(value: unknown): boolean {
     typeof value === "boolean" ||
     (typeof value === "number" && Number.isFinite(value))
   );
-}
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === "object" && value !== null && !Array.isArray(value);
-}
-
-function isCount(value: unknown): value is number {
-  return typeof value === "number" && Number.isSafeInteger(value) && value >= 0;
 }

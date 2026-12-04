@@ -22,6 +22,10 @@ describe("backend/variablesSnapshot", () => {
       assert.deepEqual(VARIABLES_STEP, [
         VARIABLES_BOUNDARY_STATEMENT,
         `%let ${VARIABLES_MACRO_NAME}=;`,
+        // 14c-iii: the values sent back with the snapshot, cleared too.
+        "%let PYVIYA_VARSPN=;",
+        "%let PYVIYA_VARSP0=;",
+        "%let PYVIYA_VARSP1=;",
         "%let syscc=0;",
         `proc python infile=${VARIABLES_FILEREF_NAME};`,
         "run;",
@@ -103,9 +107,17 @@ describe("backend/variablesSnapshot", () => {
         (line) =>
           line.includes("len(value)") && !line.includes("len(value) > room"),
       );
+      // Each behind its own check: `describe`'s and the prefetch's
+      // `one_of(kind, …)` of built-ins, `children`'s `kind is dict` and the
+      // like (anything else is refused first), and `cell`'s `kind is str`.
       assert.deepEqual(
         lengthLines.map((line) => line.trim()),
-        ['extra["length"] = len(value)'],
+        [
+          'extra["length"] = len(value)',
+          'return {"kind": "children", "trail": trail, "type": text(qualname_of(kind)), "entries": entries, "omitted": len(value) - len(entries)}',
+          'return value if len(value) <= 1000 else value[:1000] + "…"',
+          "if len(value) == 0:",
+        ],
       );
     });
   });

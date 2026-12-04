@@ -9,17 +9,32 @@
  */
 
 import { type VariableEntry } from "../backend/backend";
-import { rowFor } from "./model";
-import { type GridRow, type VariablesWebviewMessage } from "./webviewMessages";
+import { isCallable, isPrivate, rowFor } from "./model";
+import {
+  type FilterOptions,
+  type GridRow,
+  type VariablesWebviewMessage,
+} from "./webviewMessages";
 
 export type {
+  FilterOptions,
   GridRow,
   GridText,
   OpenMessage,
   ShowMessage,
+  VariableMenuContext,
   VariablesHostMessage,
   VariablesWebviewMessage,
 } from "./webviewMessages";
+
+/** The scope the sidebar's rows carry to the right-click menu. */
+export const SIDEBAR_SCOPE = "sidebar";
+
+/** The sidebar's hide options before the user has chosen any. */
+export const DEFAULT_FILTER_OPTIONS: FilterOptions = {
+  hidePrivate: false,
+  hideCallables: false,
+};
 
 /** Checks a message from the webview, which is untrusted input: its
  * document is ours, but the check costs nothing (ADR-0021's reasoning). */
@@ -27,11 +42,15 @@ export function toWebviewMessage(
   message: unknown,
 ): VariablesWebviewMessage | undefined {
   if (typeof message !== "object" || message === null) return undefined;
-  const { type, id, depth } = message as Record<string, unknown>;
+  const { type, id, depth, options } = message as Record<string, unknown>;
   switch (type) {
     case "ready":
     case "refresh":
       return { type };
+    case "options": {
+      const checked = toFilterOptions(options);
+      return checked === undefined ? undefined : { type, options: checked };
+    }
     case "open":
       return typeof id === "string" ? { type, id } : undefined;
     case "trail":
@@ -43,6 +62,36 @@ export function toWebviewMessage(
     default:
       return undefined;
   }
+}
+
+/** Hide options as stored or sent, checked: each a Boolean. */
+export function toFilterOptions(value: unknown): FilterOptions | undefined {
+  if (typeof value !== "object" || value === null) return undefined;
+  const { hidePrivate, hideCallables } = value as Record<string, unknown>;
+  return typeof hidePrivate === "boolean" && typeof hideCallables === "boolean"
+    ? { hidePrivate, hideCallables }
+    : undefined;
+}
+
+/**
+ * The row a right-click menu command was given, from the context VS Code
+ * passes it (`VariableMenuContext`, merged with VS Code's own keys), or
+ * `undefined` if it carries none. The context comes from the webview, so
+ * it is checked; the row itself is looked up again by the host.
+ */
+export function toMenuTarget(
+  context: unknown,
+): { readonly scope: string; readonly id: string } | undefined {
+  if (typeof context !== "object" || context === null) return undefined;
+  const { webviewSection, variableScope, variableId } = context as Record<
+    string,
+    unknown
+  >;
+  return webviewSection === "variable" &&
+    typeof variableScope === "string" &&
+    typeof variableId === "string"
+    ? { scope: variableScope, id: variableId }
+    : undefined;
 }
 
 /** The sidebar's rows, one per global, keyed by name. */
@@ -70,6 +119,9 @@ function gridRow(id: string, entry: VariableEntry): GridRow {
     value: row.value,
     tooltip: row.tooltip,
     opens: row.opens !== undefined,
+    opensAs: row.opens ?? "",
+    isPrivate: isPrivate(entry.name),
+    isCallable: isCallable(entry),
   };
 }
 

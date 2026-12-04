@@ -10,13 +10,19 @@ import {
   type VariablePath,
 } from "../../../src/backend/backend";
 import { type VariablesSnapshot } from "../../../src/backend/variablesSnapshot";
+import { CachingInspector } from "../../../src/variables/inspectCache";
 import {
   RUN_FILE_SURFACE,
   type VariableInspector,
 } from "../../../src/variables/model";
 import {
   activeSurface,
+  COPY_NAME_COMMAND,
+  COPY_VALUE_COMMAND,
+  type FilterOptionsStore,
+  menuRows,
   notebookLabel,
+  SHOW_SUMMARY_COMMAND,
   VARIABLES_VIEW_ID,
   variableOpener,
   VariablesView,
@@ -302,8 +308,30 @@ describe("variables/variablesView (14c, a table since 14c-ii)", () => {
     const { provider } = attached();
     const first = inspector();
     provider.runEnded(RUN_FILE_SURFACE, SNAPSHOT, first);
-    assert.equal(provider.inspectorFor(RUN_FILE_SURFACE), first);
+    // Behind the run's cache of what it has seen (14c-iii).
+    const handed = provider.inspectorFor(RUN_FILE_SURFACE);
+    assert.ok(handed instanceof CachingInspector);
+    assert.equal(handed.backend, first);
     assert.equal(provider.inspectorFor(NOTEBOOK), undefined);
+    provider.dispose();
+  });
+
+  it("starts every surface on the run's backend afresh when a run ends, and says their namespaces changed (14c-iii)", () => {
+    const { provider } = attached();
+    const other = "file:///work/other.ipynb";
+    const shared = inspector();
+    const runFile = inspector();
+    provider.runEnded(NOTEBOOK, SNAPSHOT, shared);
+    provider.runEnded(other, SNAPSHOT, shared);
+    provider.runEnded(RUN_FILE_SURFACE, SNAPSHOT, runFile);
+    const runFileCache = provider.inspectorFor(RUN_FILE_SURFACE);
+    const changed: (string | undefined)[] = [];
+    provider.onDidChangeNamespace((surface) => changed.push(surface));
+
+    provider.runEnded(NOTEBOOK, SNAPSHOT, shared);
+    assert.equal(provider.inspectorFor(other), provider.inspectorFor(NOTEBOOK));
+    assert.equal(provider.inspectorFor(RUN_FILE_SURFACE), runFileCache);
+    assert.deepEqual(changed, [NOTEBOOK, other]);
     provider.dispose();
   });
 
@@ -325,6 +353,170 @@ describe("variables/variablesView (14c, a table since 14c-ii)", () => {
       [NOTEBOOK, "d"],
     ]);
     provider.dispose();
+  });
+
+  describe("the name filter's hide options (14c-iii)", () => {
+    function store(): FilterOptionsStore & {
+      readonly kept: Map<string, unknown>;
+    } {
+      const kept = new Map<string, unknown>();
+      return {
+        kept,
+        get: (key) => kept.get(key),
+        update: (key, value) => {
+          kept.set(key, value);
+          return Promise.resolve();
+        },
+      };
+    }
+
+    it("names the sidebar to the menu, and offers its hide options, off at first", () => {
+      const { provider, last } = attached();
+      assert.equal(last().scope, "sidebar");
+      assert.deepEqual(last().options, {
+        hidePrivate: false,
+        hideCallables: false,
+      });
+      assert.ok(last().text.filter.length > 0);
+      provider.dispose();
+    });
+
+    it("keeps a change to them, and shows it", () => {
+      const kept = store();
+      const provider = new VariablesView(
+        vscode.Uri.file("/extension"),
+        () => undefined,
+        kept,
+      );
+      const fake = fakeView();
+      provider.attach(fake.view);
+      fake.send({ type: "ready" });
+      const options = { hidePrivate: true, hideCallables: true };
+      fake.send({ type: "options", options });
+      assert.deepEqual(fake.last().options, options);
+      assert.deepEqual([...kept.kept.values()], [options]);
+      // Ignored when out of shape.
+      fake.send({ type: "options", options: { hidePrivate: 1 } });
+      assert.deepEqual([...kept.kept.values()], [options]);
+
+      const reopened = new VariablesView(
+        vscode.Uri.file("/extension"),
+        () => undefined,
+        kept,
+      );
+      assert.deepEqual(reopened.options(), options);
+      provider.dispose();
+      reopened.dispose();
+    });
+  });
+
+  describe("menuRows (14c-iii)", () => {
+    const TAB_ROW = {
+      surface: NOTEBOOK,
+      path: { name: "d", steps: [0] },
+      entry: DF,
+      title: "d › [0]",
+      current: false,
+    };
+    const rowFor = menuRows(
+      {
+        shownSurface: NOTEBOOK,
+        entryNamed: (name) => SNAPSHOT.variables.find((e) => e.name === name),
+      },
+      {
+        rowAt: (scope, id) =>
+          scope === "tab:1" && id === "0" ? TAB_ROW : undefined,
+      },
+    );
+
+    it("finds a sidebar row by its global's name, on the surface shown", () => {
+      assert.deepEqual(
+        rowFor({
+          webviewSection: "variable",
+          variableScope: "sidebar",
+          variableId: "df",
+        }),
+        {
+          surface: NOTEBOOK,
+          path: { name: "df", steps: [] },
+          entry: DF,
+          title: "df",
+          current: true,
+        },
+      );
+    });
+
+    it("finds a tab's row through the tab that showed it", () => {
+      assert.deepEqual(
+        rowFor({
+          webviewSection: "variable",
+          variableScope: "tab:1",
+          variableId: "0",
+        }),
+        TAB_ROW,
+      );
+    });
+
+    it("finds nothing for a row no longer shown, or a context that names none", () => {
+      for (const context of [
+        {
+          webviewSection: "variable",
+          variableScope: "sidebar",
+          variableId: "gone",
+        },
+        { webviewSection: "variable", variableScope: "tab:2", variableId: "0" },
+        { webviewSection: "other" },
+        undefined,
+      ]) {
+        assert.equal(rowFor(context), undefined, JSON.stringify(context));
+      }
+    });
+
+    it("is contributed as a right-click menu on the Variables webviews only, hidden from the palette", () => {
+      const manifest = vscode.extensions.getExtension(extensionId())
+        ?.packageJSON as {
+        contributes: {
+          commands: readonly { command: string }[];
+          menus: Record<string, readonly { command: string; when?: string }[]>;
+        };
+      };
+      const ids = [COPY_NAME_COMMAND, COPY_VALUE_COMMAND, SHOW_SUMMARY_COMMAND];
+      for (const id of ids) {
+        assert.ok(
+          manifest.contributes.commands.some((each) => each.command === id),
+          id,
+        );
+        assert.equal(
+          manifest.contributes.menus.commandPalette?.find(
+            (each) => each.command === id,
+          )?.when,
+          "false",
+          id,
+        );
+        const item = manifest.contributes.menus["webview/context"]?.find(
+          (each) => each.command === id,
+        );
+        assert.match(item?.when ?? "", /webviewSection == 'variable'/, id);
+        assert.match(item?.when ?? "", /pythonOnViya\.variablesView/, id);
+        assert.match(item?.when ?? "", /pythonOnViya\.variableContainer/, id);
+      }
+      const summary = manifest.contributes.menus["webview/context"]?.find(
+        (each) => each.command === SHOW_SUMMARY_COMMAND,
+      );
+      assert.match(summary?.when ?? "", /variableOpens == 'frame'/);
+    });
+
+    it("registers its commands when the extension activates", async () => {
+      await vscode.extensions.getExtension(extensionId())?.activate();
+      const registered = await vscode.commands.getCommands(true);
+      for (const id of [
+        COPY_NAME_COMMAND,
+        COPY_VALUE_COMMAND,
+        SHOW_SUMMARY_COMMAND,
+      ]) {
+        assert.ok(registered.includes(id), id);
+      }
+    });
   });
 
   describe("notebookLabel", () => {

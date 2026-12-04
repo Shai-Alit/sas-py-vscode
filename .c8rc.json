@@ -71,6 +71,7 @@
     "src/variables/containerPanel.ts",
     "src/variables/frameSource.ts",
     "src/variables/messages.ts",
+    "src/variables/summarySource.ts",
     "src/variables/variablesView.ts",
     "src/variables/webviewHtml.ts",
     "src/variables/webviewMessages.ts",

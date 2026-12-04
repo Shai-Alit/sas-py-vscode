@@ -11,8 +11,24 @@
  * every Run File and notebook job, after the program and after the figure
  * flush. It lists the interpreter's globals and leaves them as JSON in the
  * macro variable {@link VARIABLES_MACRO_NAME}. Once the job ends the backend
- * makes two small reads: the step's saved `SYSCC`, then the snapshot
- * (Finding 14.11). The helper costs about 2 ms (Finding 14.7).
+ * reads every variable under {@link VARIABLES_PREFIX} in one request
+ * (Finding 14.17): the step's saved `SYSCC`, the snapshot, and the values
+ * below. The listing costs about 2 ms (Finding 14.7).
+ *
+ * **Small values ride back with it (14c-iii).** After the listing, the
+ * helper also sends the first level of each small value the view can open,
+ * so a double-click on it needs no job: a built-in container's children, or
+ * a frame's description with its first {@link PREFETCH_ROWS} rows. Each is
+ * exactly what the inspect helper would answer (`./helperProtocol.ts`'s
+ * `VALUE_SOURCE`). They go in name order while they fit
+ * {@link MAX_PREFETCH_BYTES}, and stop after {@link PREFETCH_SECONDS} of
+ * Python time. That limit is checked between values, so a frame is first
+ * checked against the room left: one whose columns times its first rows
+ * cannot fit, at the fewest bytes a column and a cell can take, is skipped
+ * before anything describes it. A namespace of large values therefore
+ * costs a run about that time, not the time to describe each. An `ndarray`
+ * is sent only when pandas is already imported, since describing one as a
+ * frame imports it.
  *
  * - **It never calls user code.** A type is read with `type()`, never
  *   `__class__`, and compared by identity only, never `==` or a hash, which a
@@ -46,6 +62,15 @@
 import { type LogLine } from "../compute/job";
 
 import { type VariableEntry, type VariablesSnapshot } from "./backend";
+import {
+  ANSWER_CHUNK_BYTES,
+  DESCRIBE_SOURCE,
+  isCount,
+  isRecord,
+  SEND_SOURCE,
+  toVariableEntry,
+  VALUE_SOURCE,
+} from "./helperProtocol";
 
 /** The fileref the helper is uploaded to. Outside the `PYnnnnnn` range
  * `procPython.ts` counts, like `PYVRUN` and `PYVFLUSH`. */
@@ -54,18 +79,47 @@ export const VARIABLES_FILEREF_NAME = "PYVVARS";
 /** The macro variable the snapshot is left in. */
 export const VARIABLES_MACRO_NAME = "PYVIYA_VARS";
 
+/** The prefix every variable the step leaves is named under — the
+ * snapshot, its `SYSCC` and the values sent back — so one request reads
+ * them all. */
+export const VARIABLES_PREFIX = VARIABLES_MACRO_NAME;
+
+/** The prefix the values sent back are chunked under
+ * (`./helperProtocol.ts`). */
+export const PREFETCH_PREFIX = `${VARIABLES_MACRO_NAME}P`;
+
+/** The most bytes of values one run sends back (Sean, 2026-12-03). */
+export const MAX_PREFETCH_BYTES = 64_000;
+
+/** The chunks {@link MAX_PREFETCH_BYTES} needs. */
+export const PREFETCH_SLOTS = Math.ceil(
+  MAX_PREFETCH_BYTES / ANSWER_CHUNK_BYTES,
+);
+
+/** The rows a frame sent back carries: one block of the data viewer's
+ * grid. */
+export const PREFETCH_ROWS = 100;
+
+/** The Python time the helper spends on values to send back, in seconds,
+ * before it stops looking. Checked between values, so one value can run
+ * past it; a frame that cannot fit is skipped before it is described. */
+export const PREFETCH_SECONDS = 0.05;
+
+/** The fewest bytes one column's description takes in a frame sent back:
+ * `{"field":"c0","label":"","dtype":"O","numeric":true},` is 52. A lower
+ * bound, for skipping a frame that cannot fit without describing it. */
+export const PREFETCH_COLUMN_BYTES = 50;
+
+/** The fewest bytes one cell of a frame's first rows takes: one character
+ * and a comma. A lower bound, as {@link PREFETCH_COLUMN_BYTES}. */
+export const PREFETCH_CELL_BYTES = 2;
+
 /**
  * The snapshot's size cap, in bytes. Half the macro variable's 65,534-byte
  * limit (Finding 14.11), so the envelope and any later field have room. At
  * Finding 14.7's ~105 bytes a name, about 300 names fit.
  */
 export const MAX_SNAPSHOT_BYTES = 32_000;
-
-/** The room a shown value is cut to, in characters. A soft limit: `repr()`
- * escapes, and a dict's key and value are each given the room left, so a
- * value can run a few times longer. Only {@link MAX_SNAPSHOT_BYTES} bounds
- * the whole. */
-const MAX_VALUE_CHARACTERS = 100;
 
 /** The helper's own function, removed from `globals()` when it ends. */
 const HELPER_FUNCTION_NAME = "_pyviya_variables";
@@ -77,100 +131,16 @@ const USER_SYSCC_NAME = "PYVIYA_VARSUSERCC";
 /** The macro variable the helper step's `SYSCC` is saved in. */
 export const VARIABLES_SYSCC_NAME = "PYVIYA_VARSCC";
 
-/**
- * The definitions both helpers share, indented to sit inside a function:
- * the descriptor readers, `short` and `describe`. `describe(name, value)`
- * gives one entry of {@link VariableEntry}'s shape. The inspect helper
- * (`./variableInspect.ts`) lists a container's children with it, so a row
- * reads the same in the sidebar and in a container's tab.
- *
- * `short` renders a bounded `repr` of a built-in value: an `int` longer than
- * 128 bits is not rendered (Python 3.12 refuses `repr` past 4,300 digits),
- * and a container stops at the room left, or at two levels deep. Anything
- * that is not a built-in is shown as `<TypeName>`.
- */
-export const DESCRIBE_SOURCE: readonly string[] = [
-  '    name_of = type.__dict__["__name__"].__get__',
-  '    qualname_of = type.__dict__["__qualname__"].__get__',
-  '    module_of = type.__dict__["__module__"].__get__',
-  '    mro_of = type.__dict__["__mro__"].__get__',
-  "    def text(item):",
-  '        return item if type(item) is str else "?"',
-  "    def one_of(kind, kinds):",
-  "        for each in kinds:",
-  "            if kind is each:",
-  "                return True",
-  "        return False",
-  "    plain = (float, complex, bool, type(None), range)",
-  "    texts = (str, bytes, bytearray)",
-  "    containers = (list, tuple, dict, set, frozenset)",
-  "    sized = texts + containers + (range,)",
-  "    def short(value, room, depth):",
-  "        kind = type(value)",
-  "        if kind is int:",
-  '            return repr(value) if value.bit_length() <= 128 else "<int>"',
-  "        if one_of(kind, plain):",
-  "            return repr(value)",
-  "        if one_of(kind, texts):",
-  '            return repr(value[:room]) + ("…" if len(value) > room else "")',
-  "        if one_of(kind, containers) and depth < 2:",
-  "            if kind is list:",
-  '                opening, closing = "[", "]"',
-  "            elif kind is tuple:",
-  '                opening, closing = "(", ")"',
-  "            else:",
-  '                opening, closing = "{", "}"',
-  "            parts = []",
-  "            used = 2",
-  "            for item in (value.items() if kind is dict else value):",
-  "                if used >= room:",
-  '                    parts.append("…")',
-  "                    break",
-  "                if kind is dict:",
-  '                    part = short(item[0], room - used, depth + 1) + ": " + short(item[1], room - used, depth + 1)',
-  "                else:",
-  "                    part = short(item, room - used, depth + 1)",
-  "                parts.append(part)",
-  "                used += len(part) + 2",
-  "            if (kind is set or kind is frozenset) and not parts:",
-  '                return text(name_of(kind)) + "()"',
-  '            body = ", ".join(parts)',
-  '            if kind is tuple and len(parts) == 1 and parts[0] != "…":',
-  '                body += ","',
-  "            return opening + body + closing",
-  '        return "<" + text(name_of(kind)) + ">"',
-  "    def describe(name, value):",
-  "        kind = type(value)",
-  "        module = text(module_of(kind))",
-  '        entry = {"name": name, "type": text(qualname_of(kind)), "module": module}',
-  "        try:",
-  "            extra = {}",
-  "            if one_of(kind, sized):",
-  '                extra["length"] = len(value)',
-  "            kind_name = text(name_of(kind))",
-  '            if module == "numpy" and kind_name == "ndarray":',
-  '                extra["shape"] = [int(n) for n in value.shape]',
-  '                extra["bytes"] = int(value.nbytes)',
-  '                extra["dtype"] = str(value.dtype)',
-  '            elif (module == "pandas" or module.startswith("pandas.")) and (kind_name == "DataFrame" or kind_name == "Series"):',
-  '                extra["shape"] = [int(n) for n in value.shape]',
-  "                usage = value.memory_usage(index=True, deep=False)",
-  '                extra["bytes"] = int(usage.sum() if kind_name == "DataFrame" else usage)',
-  "            if kind is int or one_of(kind, plain) or one_of(kind, sized):",
-  `                extra["value"] = short(value, ${String(MAX_VALUE_CHARACTERS)}, 0)`,
-  "            entry.update(extra)",
-  "        except Exception:",
-  "            pass",
-  "        return entry",
-];
-
 /** The helper. Python source lines, as uploaded. */
 export const VARIABLES_SOURCE: readonly string[] = [
   `def ${HELPER_FUNCTION_NAME}():`,
-  "    import json, types",
+  "    import datetime, decimal, hashlib, json, sys, time, types",
   `    hidden = {"SAS", "sas2py", "sys", "${HELPER_FUNCTION_NAME}"}`,
   ...DESCRIBE_SOURCE,
+  ...VALUE_SOURCE,
+  ...SEND_SOURCE,
   "    entries = []",
+  "    found = {}",
   "    for name, value in list(globals().items()):",
   "        if type(name) is not str or name in hidden:",
   "            continue",
@@ -179,16 +149,52 @@ export const VARIABLES_SOURCE: readonly string[] = [
   "        if one_of(types.ModuleType, mro_of(type(value))):",
   "            continue",
   "        entries.append(describe(name, value))",
+  "        found[name] = value",
   '    entries.sort(key=lambda entry: entry["name"])',
   "    kept = []",
+  "    listed = []",
   "    used = 64",
   "    for entry in entries:",
   "        encoded = json.dumps(entry)",
   `        if used + len(encoded) + 1 > ${String(MAX_SNAPSHOT_BYTES)}:`,
   "            continue",
   "        kept.append(encoded)",
+  '        listed.append(entry["name"])',
   "        used += len(encoded) + 1",
   `    SAS.symput("${VARIABLES_MACRO_NAME}", '{"format":1,"omitted":%d,"variables":[%s]}' % (len(entries) - len(kept), ",".join(kept)))`,
+  "    started = time.perf_counter()",
+  "    sent = []",
+  `    room = ${String(MAX_PREFETCH_BYTES)} - 64`,
+  "    for name in listed:",
+  `        if time.perf_counter() - started > ${String(PREFETCH_SECONDS)}:`,
+  "            break",
+  "        value = found[name]",
+  "        kind = type(value)",
+  "        module = text(module_of(kind))",
+  "        kind_name = text(name_of(kind))",
+  "        try:",
+  "            if one_of(kind, containers):",
+  "                if len(value) == 0:",
+  "                    continue",
+  "                result = children(value, [name])",
+  '            elif ((module == "pandas" or module.startswith("pandas.")) and (kind_name == "DataFrame" or kind_name == "Series")) or (module == "numpy" and kind_name == "ndarray" and "pandas" in sys.modules):',
+  "                shape = value.shape",
+  "                width = 1 if len(shape) == 1 else int(shape[1])",
+  `                height = min(int(shape[0]), ${String(PREFETCH_ROWS)})`,
+  `                if width * (${String(PREFETCH_COLUMN_BYTES)} + ${String(PREFETCH_CELL_BYTES)} * height) > room:`,
+  "                    continue",
+  `                result = frame_answer(value, [name], ${String(PREFETCH_ROWS)})`,
+  "            else:",
+  "                continue",
+  '            encoded = json.dumps({"name": name, "result": result}, ensure_ascii=True, allow_nan=False, separators=(",", ":"))',
+  "        except Exception:",
+  "            continue",
+  "        if len(encoded) + 1 > room:",
+  "            continue",
+  "        sent.append(encoded)",
+  "        room -= len(encoded) + 1",
+  "    if sent:",
+  `        send("${PREFETCH_PREFIX}", '{"format":1,"values":[%s]}' % ",".join(sent), ${String(PREFETCH_SLOTS)})`,
   "try:",
   `    ${HELPER_FUNCTION_NAME}()`,
   "finally:",
@@ -208,8 +214,8 @@ export const VARIABLES_BOUNDARY_STATEMENT = `%let ${USER_SYSCC_NAME}=&syscc;`;
 /**
  * The helper's step, last in the job. `SYSCC` is saved before it and put
  * back after it, so `SYSCC` after the job still describes the program alone.
- * The macro variable is cleared first, so a helper that fails leaves nothing
- * an earlier run wrote.
+ * The snapshot and the values sent back are cleared first, so a helper that
+ * fails leaves nothing an earlier run wrote.
  *
  * `SYSERRORTEXT` is not saved, as with the figure flush (`cellRunner.ts`). A
  * run that fails with a SAS error, followed by a helper that also fails,
@@ -220,6 +226,11 @@ export const VARIABLES_BOUNDARY_STATEMENT = `%let ${USER_SYSCC_NAME}=&syscc;`;
 export const VARIABLES_STEP: readonly string[] = [
   VARIABLES_BOUNDARY_STATEMENT,
   `%let ${VARIABLES_MACRO_NAME}=;`,
+  `%let ${PREFETCH_PREFIX}N=;`,
+  ...Array.from(
+    { length: PREFETCH_SLOTS },
+    (_, n) => `%let ${PREFETCH_PREFIX}${String(n)}=;`,
+  ),
   "%let syscc=0;",
   `proc python infile=${VARIABLES_FILEREF_NAME};`,
   "run;",
@@ -240,6 +251,8 @@ export function isVariablesBoundary(logLine: LogLine): boolean {
 /** The snapshot's types live in `./backend.ts`, the seam, which the webview
  * build also reads and which must not import `../compute/job`. */
 export type { VariableEntry, VariablesSnapshot } from "./backend";
+
+export { DESCRIBE_SOURCE, toVariableEntry } from "./helperProtocol";
 
 /**
  * Parses the helper's JSON, or `undefined` if it is not a snapshot this
@@ -268,47 +281,4 @@ export function parseVariablesSnapshot(
     entries.push(entry);
   }
   return { variables: entries, omitted };
-}
-
-/** One entry as the helpers write it, checked field by field, or
- * `undefined` if any field is not what it should be. The inspect helper's
- * children are checked by it too (`./variableInspect.ts`). */
-export function toVariableEntry(item: unknown): VariableEntry | undefined {
-  if (!isRecord(item)) return undefined;
-  const { name, type, module, length, shape, bytes, dtype, value } = item;
-  if (
-    typeof name !== "string" ||
-    typeof type !== "string" ||
-    typeof module !== "string"
-  ) {
-    return undefined;
-  }
-  if (length !== undefined && !isCount(length)) return undefined;
-  if (bytes !== undefined && !isCount(bytes)) return undefined;
-  if (dtype !== undefined && typeof dtype !== "string") return undefined;
-  if (value !== undefined && typeof value !== "string") return undefined;
-  if (
-    shape !== undefined &&
-    !(Array.isArray(shape) && (shape as readonly unknown[]).every(isCount))
-  ) {
-    return undefined;
-  }
-  return {
-    name,
-    type,
-    module,
-    ...(length === undefined ? {} : { length }),
-    ...(shape === undefined ? {} : { shape: shape as readonly number[] }),
-    ...(bytes === undefined ? {} : { bytes }),
-    ...(dtype === undefined ? {} : { dtype }),
-    ...(value === undefined ? {} : { value }),
-  };
-}
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === "object" && value !== null && !Array.isArray(value);
-}
-
-function isCount(value: unknown): value is number {
-  return typeof value === "number" && Number.isSafeInteger(value) && value >= 0;
 }

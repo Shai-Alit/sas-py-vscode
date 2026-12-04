@@ -20,6 +20,7 @@ import * as vscode from "vscode";
 
 import {
   type InspectChildrenResult,
+  type VariableEntry,
   type VariablePath,
 } from "../backend/backend";
 import { localiseBackendProblem } from "../backend/messages";
@@ -65,8 +66,24 @@ export interface ContainerPanelDeps {
   log?: vscode.LogOutputChannel | undefined;
 }
 
+/** A row of a tab, found again for the right-click menu (14c-iii). */
+export interface ContainerRow {
+  readonly surface: string;
+  /** Where the row's value sits. */
+  readonly path: VariablePath;
+  readonly entry: VariableEntry;
+  /** What a view of it is titled: the tab's breadcrumb and the row's
+   * name, as a double-click on it titles one. */
+  readonly title: string;
+  /** The listing it came from is the one on screen and current: positions
+   * from it still lead to the value. */
+  readonly current: boolean;
+}
+
 export class ContainerPanels implements vscode.Disposable {
   private readonly panels = new Map<string, ContainerPanel>();
+  /** Counts tabs, to give each its own scope. */
+  private opened = 0;
 
   constructor(
     private readonly extensionUri: vscode.Uri,
@@ -83,7 +100,9 @@ export class ContainerPanels implements vscode.Disposable {
       await existing.navigate(path.steps);
       return;
     }
+    this.opened += 1;
     const panel = new ContainerPanel(
+      `tab:${String(this.opened)}`,
       surface,
       path,
       this.deps.createPanel?.(path.name) ??
@@ -94,6 +113,14 @@ export class ContainerPanels implements vscode.Disposable {
     );
     this.panels.set(key, panel);
     await panel.start();
+  }
+
+  /** The row `id` of the tab whose scope is `scope`, or `undefined`. */
+  rowAt(scope: string, id: string): ContainerRow | undefined {
+    for (const panel of this.panels.values()) {
+      if (panel.scope === scope) return panel.rowAt(id);
+    }
+    return undefined;
   }
 
   /** `surface`'s namespace may have changed (`undefined`: every surface's):
@@ -130,6 +157,8 @@ class ContainerPanel implements vscode.Disposable {
   private readonly subscriptions: vscode.Disposable[] = [];
 
   constructor(
+    /** Names this tab to the right-click menu's commands. */
+    readonly scope: string,
     readonly surface: string,
     path: VariablePath,
     private readonly panel: ContainerWebviewPanel,
@@ -171,6 +200,20 @@ class ContainerPanel implements vscode.Disposable {
   markStale(): void {
     this.stale = true;
     this.post();
+  }
+
+  rowAt(id: string): ContainerRow | undefined {
+    const entries = this.result?.entries ?? [];
+    const position = childPosition(id, entries.length);
+    const entry = position === undefined ? undefined : entries[position];
+    if (position === undefined || entry === undefined) return undefined;
+    return {
+      surface: this.surface,
+      path: { name: this.name, steps: [...this.steps, position] },
+      entry,
+      title: [...this.trail, entry.name].join(TRAIL_SEPARATOR),
+      current: !this.loading && !this.stale,
+    };
   }
 
   dispose(): void {
@@ -296,6 +339,7 @@ class ContainerPanel implements vscode.Disposable {
     if (!this.ready || this.controller.signal.aborted) return;
     const message: ShowMessage = {
       type: "show",
+      scope: this.scope,
       text: gridText(),
       rows: childRows(this.result?.entries ?? []),
       note: this.note,

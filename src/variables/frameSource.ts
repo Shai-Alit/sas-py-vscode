@@ -4,9 +4,16 @@
 /**
  * A pandas DataFrame, Series or NumPy array, opened in the data viewer
  * (14c-ii, ADR-0050). Each call is one inspection in the session that holds
- * the value: `open` reads the columns, and every page of rows is its own
- * small job, sorted and filtered by pandas there (probe P10, Finding
- * 14.15). Nothing is copied to `WORK`.
+ * the value: `open` reads the columns with the first {@link FIRST_ROWS}
+ * rows (14c-iii), and every other page of rows is its own small job,
+ * sorted and filtered by pandas there (probe P10, Finding 14.15). Nothing is
+ * copied to `WORK`.
+ *
+ * The grid's first blocks, unsorted and unfiltered, are served from those
+ * first rows, so opening a frame takes one job, or none when the run sent
+ * the frame back with its snapshot. Every answer goes through the surface's
+ * `CachingInspector`, so a sort or filter already seen since the last run
+ * costs no job either.
  *
  * The inspector is looked up afresh on every call, so a page asked for after
  * a later run reads the namespace that run left. If the frame's columns have
@@ -31,6 +38,7 @@ import {
   type TableSourceResult,
 } from "../data/tableSource";
 import {
+  firstRowsPage,
   type FrameProblem,
   problemOf,
   toFrameSort,
@@ -44,6 +52,10 @@ import {
 } from "./messages";
 import { type VariableInspector } from "./model";
 
+/** The rows `open` asks for with the columns: the grid's first two
+ * blocks (`cacheBlockSize` in `dataViewerEntry.tsx`). */
+export const FIRST_ROWS = 200;
+
 export class FrameTableSource implements TableSource {
   readonly key: string;
   readonly logPrefix = "Variables";
@@ -52,6 +64,10 @@ export class FrameTableSource implements TableSource {
   );
   private columns: readonly SourceColumn[] = [];
   private signature = "";
+  /** The first rows, unsorted and unfiltered, as `open` read them; none
+   * until an `open` succeeds, so every page then asks the session. */
+  private firstRows: readonly (readonly unknown[])[] | undefined;
+  private rowCount = 0;
   /** The last call queued; the next waits for it. */
   private queue: Promise<unknown> = Promise.resolve();
 
@@ -76,7 +92,7 @@ export class FrameTableSource implements TableSource {
     const inspector = this.inspectorFor();
     if (inspector === undefined) return gone();
     const result = await inspector.inspect(
-      { kind: "frame", path: this.path },
+      { kind: "frame", path: this.path, firstRows: FIRST_ROWS },
       signal,
     );
     if (!result.ok) {
@@ -89,6 +105,8 @@ export class FrameTableSource implements TableSource {
     if (result.value.kind !== "frame") return refused(problemOf(result.value));
     this.columns = toSourceColumns(result.value.columns);
     this.signature = result.value.signature;
+    this.firstRows = result.value.firstRows;
+    this.rowCount = result.value.rowCount;
     return { ok: true, value: { rowCount: result.value.rowCount } };
   }
 
@@ -111,6 +129,11 @@ export class FrameTableSource implements TableSource {
     filter: string,
     signal?: AbortSignal,
   ): Promise<TableSourceResult<SourceRowsPage>> {
+    const held =
+      this.firstRows === undefined
+        ? undefined
+        : firstRowsPage(this.firstRows, this.rowCount, window, sort, filter);
+    if (held !== undefined) return { ok: true, value: held };
     const inspector = this.inspectorFor();
     if (inspector === undefined) return gone();
     const result = await inspector.inspect(

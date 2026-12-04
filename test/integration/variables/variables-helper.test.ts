@@ -4,10 +4,17 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 
+import { type PrefetchedValue } from "../../../src/backend/backend";
+import { answerText } from "../../../src/backend/helperProtocol";
+import { parsePrefetchedValues } from "../../../src/backend/variableInspect";
 import {
+  MAX_PREFETCH_BYTES,
   MAX_SNAPSHOT_BYTES,
   parseVariablesSnapshot,
+  PREFETCH_PREFIX,
+  PREFETCH_SLOTS,
   VARIABLES_BYTES,
+  VARIABLES_MACRO_NAME,
   type VariablesSnapshot,
 } from "../../../src/backend/variablesSnapshot";
 
@@ -23,15 +30,18 @@ import {
  * `__module__` is `None`, and an entry too large to fit ahead of small ones.
  * Stand-in pandas classes cover both module names pandas reports (Finding
  * 14.13).
+ *
+ * Since 14c-iii the helper also sends back the values of small containers
+ * and frames under `PYVIYA_VARSP`, so the stand-in records every `symput`.
  */
 
 const PRELUDE = `
 import json
 calls = []
 class _FakeSAS:
+    macros = {}
     def symput(self, name, value):
-        self.name = name
-        self.value = value
+        self.macros[name] = str(value)
 SAS = _FakeSAS()
 sas2py = object()
 class Meta(type):
@@ -68,8 +78,7 @@ mapping = {weird: weird, "k": [1, 2]}
 
 const EPILOGUE = `
 print(json.dumps({
-    "name": SAS.name,
-    "value": SAS.value,
+    "macros": SAS.macros,
     "calls": calls,
     "helper_left": "_pyviya_variables" in globals(),
 }))
@@ -90,21 +99,49 @@ function findPython(): string | undefined {
 }
 
 interface HelperRun {
-  readonly name: string;
-  readonly value: string;
+  readonly macros: Readonly<Record<string, string>>;
   readonly calls: readonly string[];
   readonly helper_left: boolean;
+  /** The snapshot's own variable. */
+  readonly value: string;
 }
 
-function runHelper(python: string, prelude: string): HelperRun {
+/** Runs the helper; `isolated` (`-I`) unless a case needs the user's
+ * site-packages for pandas. */
+function runHelper(
+  python: string,
+  prelude: string,
+  isolated = true,
+): HelperRun {
   const program = `${prelude}\n${new TextDecoder().decode(VARIABLES_BYTES)}\n${EPILOGUE}`;
-  const result = spawnSync(python, ["-I", "-"], {
+  const result = spawnSync(python, isolated ? ["-I", "-"] : ["-"], {
     input: program,
     encoding: "utf8",
     timeout: 20_000,
   });
   assert.equal(result.status, 0, result.stderr);
-  return JSON.parse(result.stdout) as HelperRun;
+  const run = JSON.parse(result.stdout) as Omit<HelperRun, "value">;
+  return { ...run, value: run.macros[VARIABLES_MACRO_NAME] ?? "" };
+}
+
+/** A namespace with nothing in it but the stand-in and a list. */
+const BARE =
+  "class _FakeSAS:\n    macros = {}\n    def symput(self, name, value):\n        self.macros[name] = str(value)\nSAS = _FakeSAS()\nimport json\ncalls = []\n";
+
+/** The values the run sent back, by name, or `undefined` for none. */
+function sentBack(
+  run: HelperRun,
+): ReadonlyMap<string, PrefetchedValue["result"]> | undefined {
+  const answer = answerText(
+    new Map(Object.entries(run.macros)),
+    PREFETCH_PREFIX,
+    PREFETCH_SLOTS,
+  );
+  if (answer.kind !== "text") return undefined;
+  assert.ok(answer.text.length <= MAX_PREFETCH_BYTES, "within the budget");
+  const values = parsePrefetchedValues(answer.text);
+  assert.ok(values, answer.text.slice(0, 200));
+  return new Map(values.map((value) => [value.name, value.result]));
 }
 
 describe("variables helper under a real Python (14c)", function () {
@@ -123,7 +160,7 @@ describe("variables helper under a real Python (14c)", function () {
 
   it("lists every name without calling user code, and removes itself", () => {
     const run = runHelper(python ?? "", PRELUDE);
-    assert.equal(run.name, "PYVIYA_VARS");
+    assert.ok(run.value !== "", "the snapshot was set");
     assert.deepEqual(run.calls, []);
     assert.equal(run.helper_left, false);
     assert.ok(/^[\x20-\x7e]*$/.test(run.value), "the JSON is ASCII");
@@ -228,10 +265,7 @@ describe("variables helper under a real Python (14c)", function () {
   });
 
   it("lists only the user's names beside the interpreter's own", () => {
-    const run = runHelper(
-      python ?? "",
-      "class _FakeSAS:\n    def symput(self, name, value):\n        self.name = name\n        self.value = value\nSAS = _FakeSAS()\nimport json\ncalls = []\n",
-    );
+    const run = runHelper(python ?? "", BARE);
     assert.deepEqual(snapshotOf(run), {
       variables: [
         { name: "_FakeSAS", type: "type", module: "builtins" },
@@ -244,6 +278,83 @@ describe("variables helper under a real Python (14c)", function () {
         },
       ],
       omitted: 0,
+    });
+  });
+
+  describe("the values sent back with the snapshot (14c-iii)", () => {
+    it("sends a non-empty container's children, without calling user code", () => {
+      const run = runHelper(python ?? "", PRELUDE);
+      assert.deepEqual(run.calls, []);
+      const sent = sentBack(run);
+      assert.ok(sent);
+      const mapping = sent.get("mapping");
+      assert.equal(mapping?.kind, "children");
+      assert.deepEqual(
+        mapping.entries.map((entry) => entry.name),
+        ["<Weird>", "'k'"],
+      );
+      assert.deepEqual(sent.get("pair"), {
+        kind: "children",
+        trail: ["pair"],
+        type: "tuple",
+        entries: [{ name: "[0]", type: "int", module: "builtins", value: "1" }],
+        omitted: 0,
+      });
+      // Not a container, or an empty one: nothing to send.
+      for (const name of ["text", "weird", "big_range", "calls", "z_small"]) {
+        assert.ok(!sent.has(name), name);
+      }
+    });
+
+    it("sends none when nothing fits, and stays within its budget when much would", () => {
+      assert.equal(sentBack(runHelper(python ?? "", BARE)), undefined);
+      const run = runHelper(
+        python ?? "",
+        `${PRELUDE}\nfor index in range(40):\n    globals()["list%02d" % index] = list(range(400))\n`,
+      );
+      const sent = sentBack(run);
+      assert.ok(sent);
+      // Each is about 25 KB, so only some fit; those that do are whole.
+      assert.ok(sent.size >= 1 && sent.size < 40, String(sent.size));
+      const first = sent.get("list00");
+      assert.equal(first?.kind, "children");
+      assert.equal(first.entries.length, 400);
+    });
+
+    it("skips a frame too wide to fit before describing it, and still sends a later one", () => {
+      // Stand-ins: the helper reads `index` first when it describes a
+      // frame, so a call there means it was described.
+      const frames = [
+        "def _frame(shape, label):",
+        "    def index(self):",
+        "        calls.append(label)",
+        "        raise AttributeError(label)",
+        "    kind = type('DataFrame', (), {'shape': shape, 'index': property(index)})",
+        "    kind.__module__ = 'pandas'",
+        "    return kind()",
+        "a_wide = _frame((1000, 2000), 'a_wide described')",
+        "b_narrow = _frame((10, 2), 'b_narrow described')",
+      ].join("\n");
+      const run = runHelper(python ?? "", `${BARE}${frames}\n`);
+      assert.deepEqual(run.calls, ["b_narrow described"]);
+    });
+
+    it("sends a DataFrame's description with its first hundred rows", function () {
+      const probe = spawnSync(python ?? "", ["-c", "import pandas"], {
+        encoding: "utf8",
+      });
+      if (probe.status !== 0) this.skip();
+      const run = runHelper(
+        python ?? "",
+        `${PRELUDE}\nimport pandas as pd\ndf = pd.DataFrame({"x": range(250), "y": ["s"] * 250})\n`,
+        false,
+      );
+      assert.deepEqual(run.calls, []);
+      const frame = sentBack(run)?.get("df");
+      assert.equal(frame?.kind, "frame");
+      assert.equal(frame.rowCount, 250);
+      assert.equal(frame.firstRows?.length, 100);
+      assert.deepEqual(frame.firstRows[99], [99, 99, "s"]);
     });
   });
 });

@@ -337,3 +337,102 @@ See `docs/phases/phase-14.md`'s 14c-ii entries,
       **Expect:** a tab listing the notebook's `items`. Switch to
       `inspect_demo.py`, run **Run File** again, and double-click
       `settings`: it opens from Run File's session, not the notebook's.
+
+## 14c-iii — opening a variable made fast
+
+See `docs/phases/phase-14.md`'s entry "14c-iii — opening a variable made
+fast", ADR-0050's 2026-12-03 amendment, and
+[The Variables view](../../variables.md#finding-and-copying).
+
+### One-time setup
+
+1. Build a `.vsix` from this branch, install it and **Reload Window**, as
+   for 14c.
+2. **File → Open Folder** on
+   `docs/dev/manual-tests/fixtures/phase-14/14c-iii`, and connect. The
+   profile's Python needs `numpy` and `pandas`.
+3. Open `fast_demo.py` and run **Python on Viya: Run File**. `Loud`'s
+   methods each sleep ten seconds, as in 14c-ii: a pause of about ten
+   seconds anywhere below means the extension called one. Report it.
+4. Keep **View → Output → Python on Viya** open. Nothing below should add
+   a warning to it.
+
+### Items
+
+- [x] **14.21** **Small values open at once; others in about a second.**
+      Double-click `settings`.
+      **Expect:** its tab lists its items with no noticeable wait: its top
+      level came back with the run. Double-click `'nested'`, then
+      `'deep'`: about a second each. Click `settings` in the breadcrumb,
+      then double-click `'nested'` again: both immediate, since they were
+      already seen. Double-click `many`: about a second, since its 1,000
+      listed items are too many to come back with the run; close its tab
+      and double-click it again: at once. Run **Run File** again, click
+      **Refresh** in the `settings` tab, and double-click `'nested'`:
+      about a second, since a run starts afresh.
+
+- [x] **14.22** **A frame opens in one step, and repeats are instant.**
+      Double-click `big`.
+      **Expect:** the data viewer shows its first rows at once (its first
+      100 came back with the run); the next hundred arrive within about a
+      second. Scroll back to the top: no wait.
+      Sort `half` descending: about a second, 149999.5 first. Sort
+      ascending, then descending again: the second descending sort is
+      immediate. Filter `n % 100000 == 0` and press Enter: three rows.
+      Clear the filter and set it again: immediate. Scrolling to the end
+      takes a few seconds, as before.
+
+- [x] **14.23** **The name filter.** In the sidebar, type `PE` in the box
+      above the table.
+      **Expect:** only `people` is listed, and the count beside the box
+      reads *1 of* the total. Clear the box: everything is back, and the
+      count disappears. Open `settings` and type `n` in its tab's box:
+      `'name'` and `'nested'` only.
+
+- [x] **14.24** **The hide options are kept.** Tick **Hide \_private
+      names** and **Hide functions and classes**.
+      **Expect:** `_scratch` disappears with the first; `helper`, `Loud`
+      and `Shape` with the second; `loud` (an instance) stays. Run **Run
+      File** again: still hidden. **Reload Window** and run again: the
+      boxes are still ticked. Untick both.
+
+- [x] **14.25** **Copy Name and Copy Value.** Right-click `settings` in the
+      sidebar and choose **Copy Name**, then paste into an editor: it
+      reads `settings`. Right-click `answer`, **Copy Value**, paste: `41`.
+      **Expect:** also, right-click `loud`: **Copy Value** is not offered
+      (it shows no value) and there is no pause. The menu shows none of
+      VS Code's Cut, Copy and Paste. In `settings`'s tab, right-click
+      `'name'` and **Copy Value**: `'demo'`.
+
+- [x] **14.26** **Show Column Summary.** Right-click `people` and choose
+      **Show Column Summary**.
+      **Expect:** a data viewer tab titled *people (column summary)*, one
+      row per column. `age`: non-null 4, null 0, min 27, max 45, mean
+      33.25. `score`: null 1, max `inf`. `name`: distinct 4. `thing`:
+      non-null 4 and nothing else, with no ten-second pause. Sort by Null
+      descending: `joined` and `score` first. Type `sc` in the filter and
+      press Enter: `score` only. **Show Column Summary** is not offered on
+      `settings`, and on `holder`'s tab it is offered on `'inner'`.
+
+- [x] **14.27** **Refused while stale or running.** Leave `holder`'s tab
+      open. Open `slow_run.py` and run **Run File** (it sleeps 20 s);
+      while it runs, right-click `people` in the sidebar and choose **Show
+      Column Summary**.
+      **Expect:** *A run is in progress. Open people again when it has
+      finished.*, and nothing opens. When the run ends, right-click
+      `'inner'` in `holder`'s tab and choose **Show Column Summary**: *This
+      listing is out of date. Refresh it, then try again.*
+
+- [x] **14.28** **A run in one notebook refreshes what another opens.**
+      Notebooks on one profile share a session, so a run in either changes
+      what both would open. Open `shared_a.ipynb`, pick the **Python on
+      Viya** kernel and run its first cell only. Open `shared_b.ipynb`,
+      pick the same kernel and run its cell. With B active, double-click
+      `shared`, then `box`, in the sidebar.
+      **Expect:** `shared` opens with `v` from 0; `box`'s tab lists
+      `'old'`. Close the `shared` viewer, leave `box`'s tab open, switch to
+      A and run its second cell. Switch back to B: its sidebar still lists
+      what B's own run saw. Double-click `shared`: `v` starts at 1000 (A's
+      run sent the new frame back, so it opens at once). Scroll past row
+      200: values run on from 1200, never back to 200 or below. `box`'s
+      tab shows a **Refresh** button; click it: `'new'`.

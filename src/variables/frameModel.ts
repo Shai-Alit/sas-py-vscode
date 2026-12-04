@@ -15,6 +15,8 @@ import {
 import {
   type SourceColumn,
   type SourceRow,
+  type SourceRowsPage,
+  type SourceRowWindow,
   type SourceSortSpec,
 } from "../data/tableSource";
 
@@ -54,6 +56,25 @@ export function toSourceRows(
   rows: readonly (readonly unknown[])[],
 ): readonly SourceRow[] {
   return rows.map((cells) => ({ cells }));
+}
+
+/** The page `window` asks for, from the rows `open` read, when they cover
+ * it: no sort, no filter, and either every row of the window is held or
+ * every row of the frame is. */
+export function firstRowsPage(
+  firstRows: readonly (readonly unknown[])[],
+  rowCount: number,
+  window: SourceRowWindow,
+  sort: readonly SourceSortSpec[],
+  filter: string,
+): SourceRowsPage | undefined {
+  if (sort.length > 0 || filter.trim() !== "") return undefined;
+  const end = window.start + window.limit;
+  if (end > firstRows.length && firstRows.length < rowCount) return undefined;
+  return {
+    rows: toSourceRows(firstRows.slice(window.start, end)),
+    count: rowCount,
+  };
 }
 
 /** What went wrong, for the shell to put into words: an answer about the

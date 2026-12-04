@@ -357,6 +357,21 @@
         "category": "%extension.category%"
       },
       {
+        "command": "pythonOnViya.variables.copyName",
+        "title": "%command.variables.copyName.title%",
+        "category": "%extension.category%"
+      },
+      {
+        "command": "pythonOnViya.variables.copyValue",
+        "title": "%command.variables.copyValue.title%",
+        "category": "%extension.category%"
+      },
+      {
+        "command": "pythonOnViya.variables.showSummary",
+        "title": "%command.variables.showSummary.title%",
+        "category": "%extension.category%"
+      },
+      {
         "command": "pythonOnViya.showCasTableProperties",
         "title": "%command.showTableProperties.title%",
         "category": "%extension.category%"
@@ -540,6 +555,18 @@
           "when": "false"
         },
         {
+          "command": "pythonOnViya.variables.copyName",
+          "when": "false"
+        },
+        {
+          "command": "pythonOnViya.variables.copyValue",
+          "when": "false"
+        },
+        {
+          "command": "pythonOnViya.variables.showSummary",
+          "when": "false"
+        },
+        {
           "command": "pythonOnViya.showCasTableProperties",
           "when": "false"
         },
@@ -596,6 +623,23 @@
           "command": "pythonOnViya.refreshCasExplorer",
           "when": "view == pythonOnViya.casExplorer",
           "group": "navigation"
+        }
+      ],
+      "webview/context": [
+        {
+          "command": "pythonOnViya.variables.showSummary",
+          "when": "(webviewId == 'pythonOnViya.variablesView' || webviewId == 'pythonOnViya.variableContainer') && webviewSection == 'variable' && variableOpens == 'frame'",
+          "group": "1_open@1"
+        },
+        {
+          "command": "pythonOnViya.variables.copyName",
+          "when": "(webviewId == 'pythonOnViya.variablesView' || webviewId == 'pythonOnViya.variableContainer') && webviewSection == 'variable'",
+          "group": "9_copy@1"
+        },
+        {
+          "command": "pythonOnViya.variables.copyValue",
+          "when": "(webviewId == 'pythonOnViya.variablesView' || webviewId == 'pythonOnViya.variableContainer') && webviewSection == 'variable' && variableHasValue",
+          "group": "9_copy@2"
         }
       ],
       "view/item/context": [

@@ -107,6 +107,33 @@ export function variablesHtml(
   .python-on-viya-variables-refresh:focus-visible {
     outline: 1px solid var(--vscode-focusBorder);
   }
+  .python-on-viya-variables-toolbar {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 4px 12px;
+    padding: 4px 8px;
+  }
+  .python-on-viya-variables-toolbar input[type="search"] {
+    flex: 1 1 12em;
+    min-width: 8em;
+    background-color: var(--vscode-input-background);
+    color: var(--vscode-input-foreground);
+    border: 1px solid var(--vscode-input-border, transparent);
+    padding: 2px 4px;
+    font: inherit;
+  }
+  .python-on-viya-variables-toolbar input[type="search"]:focus {
+    outline: 1px solid var(--vscode-focusBorder);
+  }
+  .python-on-viya-variables-toolbar label {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+  }
+  .python-on-viya-variables-count {
+    color: var(--vscode-descriptionForeground);
+  }
   .python-on-viya-variables-opens {
     text-decoration: underline dotted;
   }

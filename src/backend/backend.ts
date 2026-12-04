@@ -541,6 +541,17 @@ export interface InspectChildrenRequest {
 export interface InspectFrameRequest {
   readonly kind: "frame";
   readonly path: VariablePath;
+  /** Also send this many of its first rows, unsorted and unfiltered, so
+   * opening it needs no second job (14c-iii). Absent: none. */
+  readonly firstRows?: number;
+}
+
+/** Summarise each column of the frame at `path`: its count of values and
+ * of nulls, and, where pandas can work them out without calling user code,
+ * its distinct values, extremes, mean and most frequent value (14c-iii). */
+export interface InspectSummaryRequest {
+  readonly kind: "summary";
+  readonly path: VariablePath;
 }
 
 /** One page of the frame at `path`, filtered by `query` (a pandas
@@ -557,7 +568,10 @@ export interface InspectRowsRequest {
 }
 
 export type InspectRequest =
-  InspectChildrenRequest | InspectFrameRequest | InspectRowsRequest;
+  | InspectChildrenRequest
+  | InspectFrameRequest
+  | InspectRowsRequest
+  | InspectSummaryRequest;
 
 /** A container's children. Each entry's `name` is its label: `[3]` for a
  * position in a list or tuple, `#3` in a set, the key's bounded `repr` in a
@@ -592,6 +606,10 @@ export interface InspectFrameResult {
   /** Names the columns' labels and types. A rows request carries it back,
    * and a frame whose columns have changed since answers `changed`. */
   readonly signature: string;
+  /** Its first rows, as {@link InspectRowsResult.rows}, when the request
+   * asked for them (or the run sent them back, 14c-iii). Fewer than asked
+   * means the frame has no more. */
+  readonly firstRows?: readonly (readonly unknown[])[];
 }
 
 export interface InspectRowsResult {
@@ -601,6 +619,38 @@ export interface InspectRowsResult {
   readonly rows: readonly (readonly unknown[])[];
   /** Rows after the filter. */
   readonly count: number;
+}
+
+/** One column of a frame's summary. A statistic pandas could not work
+ * out safely for the column's dtype is absent. Values are cells, as
+ * {@link InspectRowsResult.rows} holds them. */
+export interface SummaryColumn {
+  readonly field: string;
+  readonly label: string;
+  readonly dtype: string;
+  /** Values that are not null. */
+  readonly count?: number;
+  readonly nulls?: number;
+  /** Distinct non-null values. */
+  readonly unique?: number;
+  readonly min?: unknown;
+  readonly max?: unknown;
+  readonly mean?: unknown;
+  readonly std?: unknown;
+  /** The most frequent value. */
+  readonly top?: unknown;
+  /** Why pandas could not summarise this column, if it could not. */
+  readonly error?: string;
+}
+
+export interface InspectSummaryResult {
+  readonly kind: "summary";
+  readonly trail: readonly string[];
+  readonly type: string;
+  readonly rowCount: number;
+  readonly columns: readonly SummaryColumn[];
+  /** Columns past the summary's cap, left out. */
+  readonly omitted: number;
 }
 
 /** Why a value could not be inspected. `missing`: the path leads nowhere
@@ -618,7 +668,15 @@ export type InspectResult =
   | InspectChildrenResult
   | InspectFrameResult
   | InspectRowsResult
+  | InspectSummaryResult
   | InspectFailure;
+
+/** A global's first level, sent back by the run that left it (14c-iii): a
+ * container's children, or a frame with its first rows. */
+export interface PrefetchedValue {
+  readonly name: string;
+  readonly result: InspectChildrenResult | InspectFrameResult;
+}
 
 /** What one run left in the interpreter. */
 export interface VariablesSnapshot {
@@ -626,4 +684,7 @@ export interface VariablesSnapshot {
   readonly variables: readonly VariableEntry[];
   /** How many names did not fit under `MAX_SNAPSHOT_BYTES` (`./variablesSnapshot.ts`). */
   readonly omitted: number;
+  /** Small values the run sent back with its snapshot, so they open with
+   * no job (14c-iii, `MAX_PREFETCH_BYTES`). Absent when none were. */
+  readonly values?: readonly PrefetchedValue[];
 }

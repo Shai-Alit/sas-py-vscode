@@ -359,7 +359,7 @@ fast", ADR-0050's 2026-12-03 amendment, and
 
 ### Items
 
-- [ ] **14.21** **Small values open at once; others in about a second.**
+- [x] **14.21** **Small values open at once; others in about a second.**
       Double-click `settings`.
       **Expect:** its tab lists its items with no noticeable wait: its top
       level came back with the run. Double-click `'nested'`, then
@@ -371,7 +371,7 @@ fast", ADR-0050's 2026-12-03 amendment, and
       **Refresh** in the `settings` tab, and double-click `'nested'`:
       about a second, since a run starts afresh.
 
-- [ ] **14.22** **A frame opens in one step, and repeats are instant.**
+- [x] **14.22** **A frame opens in one step, and repeats are instant.**
       Double-click `big`.
       **Expect:** the data viewer shows its first rows at once (its first
       100 came back with the run); the next hundred arrive within about a
@@ -382,21 +382,21 @@ fast", ADR-0050's 2026-12-03 amendment, and
       Clear the filter and set it again: immediate. Scrolling to the end
       takes a few seconds, as before.
 
-- [ ] **14.23** **The name filter.** In the sidebar, type `PE` in the box
+- [x] **14.23** **The name filter.** In the sidebar, type `PE` in the box
       above the table.
       **Expect:** only `people` is listed, and the count beside the box
       reads *1 of* the total. Clear the box: everything is back, and the
       count disappears. Open `settings` and type `n` in its tab's box:
       `'name'` and `'nested'` only.
 
-- [ ] **14.24** **The hide options are kept.** Tick **Hide \_private
+- [x] **14.24** **The hide options are kept.** Tick **Hide \_private
       names** and **Hide functions and classes**.
       **Expect:** `_scratch` disappears with the first; `helper`, `Loud`
       and `Shape` with the second; `loud` (an instance) stays. Run **Run
       File** again: still hidden. **Reload Window** and run again: the
       boxes are still ticked. Untick both.
 
-- [ ] **14.25** **Copy Name and Copy Value.** Right-click `settings` in the
+- [x] **14.25** **Copy Name and Copy Value.** Right-click `settings` in the
       sidebar and choose **Copy Name**, then paste into an editor: it
       reads `settings`. Right-click `answer`, **Copy Value**, paste: `41`.
       **Expect:** also, right-click `loud`: **Copy Value** is not offered
@@ -404,7 +404,7 @@ fast", ADR-0050's 2026-12-03 amendment, and
       VS Code's Cut, Copy and Paste. In `settings`'s tab, right-click
       `'name'` and **Copy Value**: `'demo'`.
 
-- [ ] **14.26** **Show Column Summary.** Right-click `people` and choose
+- [x] **14.26** **Show Column Summary.** Right-click `people` and choose
       **Show Column Summary**.
       **Expect:** a data viewer tab titled *people (column summary)*, one
       row per column. `age`: non-null 4, null 0, min 27, max 45, mean
@@ -414,7 +414,7 @@ fast", ADR-0050's 2026-12-03 amendment, and
       press Enter: `score` only. **Show Column Summary** is not offered on
       `settings`, and on `holder`'s tab it is offered on `'inner'`.
 
-- [ ] **14.27** **Refused while stale or running.** Leave `holder`'s tab
+- [x] **14.27** **Refused while stale or running.** Leave `holder`'s tab
       open. Open `slow_run.py` and run **Run File** (it sleeps 20 s);
       while it runs, right-click `people` in the sidebar and choose **Show
       Column Summary**.
@@ -422,3 +422,17 @@ fast", ADR-0050's 2026-12-03 amendment, and
       finished.*, and nothing opens. When the run ends, right-click
       `'inner'` in `holder`'s tab and choose **Show Column Summary**: *This
       listing is out of date. Refresh it, then try again.*
+
+- [x] **14.28** **A run in one notebook refreshes what another opens.**
+      Notebooks on one profile share a session, so a run in either changes
+      what both would open. Open `shared_a.ipynb`, pick the **Python on
+      Viya** kernel and run its first cell only. Open `shared_b.ipynb`,
+      pick the same kernel and run its cell. With B active, double-click
+      `shared`, then `box`, in the sidebar.
+      **Expect:** `shared` opens with `v` from 0; `box`'s tab lists
+      `'old'`. Close the `shared` viewer, leave `box`'s tab open, switch to
+      A and run its second cell. Switch back to B: its sidebar still lists
+      what B's own run saw. Double-click `shared`: `v` starts at 1000 (A's
+      run sent the new frame back, so it opens at once). Scroll past row
+      200: values run on from 1200, never back to 200 or below. `box`'s
+      tab shows a **Refresh** button; click it: `'new'`.

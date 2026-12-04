@@ -29,6 +29,7 @@ describe("backend/variableInspect (14c-ii)", () => {
       assert.equal(MAX_ANSWER_CHUNKS, 10);
       assert.deepEqual(INSPECT_STEP, [
         "%let PYVIYA_INSPUSERCC=&syscc;",
+        `%let ${INSPECT_SYSCC_NAME}=;`,
         "%let PYVIYA_IAN=;",
         "%let PYVIYA_IA0=;",
         "%let PYVIYA_IA1=;",

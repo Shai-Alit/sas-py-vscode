@@ -1402,7 +1402,11 @@ export class ProcPythonBackend implements ExecutionBackend {
         signal: controller.signal,
       });
       if (!ended.ok) return this.translate(ended, INSPECT_CONTEXT, false);
-      if (ended.value === "canceled" || this.isCurrentRunAborted()) {
+      // Lower-cased, as `isTerminal` reads the state.
+      if (
+        ended.value.trim().toLowerCase() === "canceled" ||
+        this.isCurrentRunAborted()
+      ) {
         return fail({ code: "cancelled" }, INSPECT_CONTEXT);
       }
 
@@ -1447,10 +1451,20 @@ export class ProcPythonBackend implements ExecutionBackend {
         if (!fromFile.ok) return fromFile;
         text = fromFile.value;
       } else {
+        // `SYSCC` said nothing failed (or was not read back), yet there is
+        // no answer: the job's log is the only account of why.
+        const lines = await this.readJobLines(job, controller.signal);
+        this.onBackgroundFailure?.(
+          ["the variable inspection left no answer:", ...lines].join("\n"),
+        );
+        const traceback = parseTraceback(lines, false);
         return fail(
           {
             code: "backend-failed",
-            detail: "the inspection finished but left no answer",
+            detail:
+              traceback === undefined
+                ? "the inspection finished but left no answer"
+                : `the inspection finished but left no answer: ${traceback.message}`,
           },
           INSPECT_CONTEXT,
         );

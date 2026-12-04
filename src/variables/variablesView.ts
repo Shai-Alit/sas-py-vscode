@@ -31,6 +31,7 @@ import {
   noteFor,
   openKind,
   RUN_FILE_SURFACE,
+  sharing,
   started,
   type SurfaceState,
   type VariableInspector,
@@ -172,11 +173,20 @@ export class VariablesView
     snapshot: Parameters<VariablesSink["runEnded"]>[1],
     inspector?: VariableInspector,
   ): void {
-    this.surfaces.set(
-      surface,
-      ended(this.surfaces.get(surface), snapshot, inspector),
-    );
+    const state = ended(this.surfaces.get(surface), snapshot, inspector);
+    this.surfaces.set(surface, state);
     this.namespaceChanged.fire(surface);
+    // Notebooks on one profile share a backend (ADR-0035): the run changed
+    // their namespace too.
+    const latest = state.inspector;
+    if (latest !== undefined) {
+      for (const [other, each] of [...this.surfaces]) {
+        const shared = sharing(each, latest);
+        if (shared === undefined) continue;
+        this.surfaces.set(other, shared);
+        this.namespaceChanged.fire(other);
+      }
+    }
     if (surface === this.surface) this.render();
   }
 

@@ -316,6 +316,25 @@ describe("variables/variablesView (14c, a table since 14c-ii)", () => {
     provider.dispose();
   });
 
+  it("starts every surface on the run's backend afresh when a run ends, and says their namespaces changed (14c-iii)", () => {
+    const { provider } = attached();
+    const other = "file:///work/other.ipynb";
+    const shared = inspector();
+    const runFile = inspector();
+    provider.runEnded(NOTEBOOK, SNAPSHOT, shared);
+    provider.runEnded(other, SNAPSHOT, shared);
+    provider.runEnded(RUN_FILE_SURFACE, SNAPSHOT, runFile);
+    const runFileCache = provider.inspectorFor(RUN_FILE_SURFACE);
+    const changed: (string | undefined)[] = [];
+    provider.onDidChangeNamespace((surface) => changed.push(surface));
+
+    provider.runEnded(NOTEBOOK, SNAPSHOT, shared);
+    assert.equal(provider.inspectorFor(other), provider.inspectorFor(NOTEBOOK));
+    assert.equal(provider.inspectorFor(RUN_FILE_SURFACE), runFileCache);
+    assert.deepEqual(changed, [NOTEBOOK, other]);
+    provider.dispose();
+  });
+
   it("opens a row that opens, on the surface on screen, and ignores the rest", () => {
     const opened: [string, string][] = [];
     const { provider, send } = attached((surface, entry) =>

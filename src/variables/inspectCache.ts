@@ -16,7 +16,9 @@
  *
  * **It lives exactly as long as the namespace it describes.** The view
  * builds a new one, empty but for that run's values, every time a run on its
- * surface ends (`./model.ts`'s `ended`), and drops it with the surface. An
+ * surface ends (`./model.ts`'s `ended`), and drops it with the surface. A
+ * run on another surface with the same backend (notebooks on one profile
+ * share one, ADR-0035) replaces it as well (`./model.ts`'s `sharing`). An
  * answer about the value (`missing`, `changed` and the like) is not kept,
  * nor is a failed job, so asking again asks the session again.
  *

@@ -321,6 +321,24 @@ describe("variables helper under a real Python (14c)", function () {
       assert.equal(first.entries.length, 400);
     });
 
+    it("skips a frame too wide to fit before describing it, and still sends a later one", () => {
+      // Stand-ins: the helper reads `index` first when it describes a
+      // frame, so a call there means it was described.
+      const frames = [
+        "def _frame(shape, label):",
+        "    def index(self):",
+        "        calls.append(label)",
+        "        raise AttributeError(label)",
+        "    kind = type('DataFrame', (), {'shape': shape, 'index': property(index)})",
+        "    kind.__module__ = 'pandas'",
+        "    return kind()",
+        "a_wide = _frame((1000, 2000), 'a_wide described')",
+        "b_narrow = _frame((10, 2), 'b_narrow described')",
+      ].join("\n");
+      const run = runHelper(python ?? "", `${BARE}${frames}\n`);
+      assert.deepEqual(run.calls, ["b_narrow described"]);
+    });
+
     it("sends a DataFrame's description with its first hundred rows", function () {
       const probe = spawnSync(python ?? "", ["-c", "import pandas"], {
         encoding: "utf8",

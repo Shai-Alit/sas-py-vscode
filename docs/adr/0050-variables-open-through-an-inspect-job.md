@@ -150,7 +150,9 @@ the `SYSCC` read and the four-request file read.
    children of small built-in containers and the first 100 rows of small
    frames, 64 KB in all (Finding 14.21), read with the snapshot in the
    same request. Each surface keeps every answer it has seen, these
-   included, until its next run. A frame's answer carries its first 200
+   included, until the next run in its session. Notebooks on one profile
+   share a session (ADR-0035), so a run in any of them starts every one's
+   cache afresh. A frame's answer carries its first 200
    rows, so opening one is one job.
 3. **A `summary` request**, per column of a frame, under decision 4's
    rules: an `object` column gets counts only.
@@ -167,7 +169,9 @@ inspections and refreshing an open data viewer, remain open.
   going back up a container's breadcrumb or repeating a sort is
   immediate.
 - The kept answers are bounded at 16 million characters per surface, oldest
-  dropped first, and are dropped with the surface's next run.
-- A run's job does a little more: up to 50 ms of Python and up to two more
-  macro variables. Its own result is unaffected; a failure there costs only
+  dropped first, and are dropped with the next run in the surface's
+  session.
+- A run's job does a little more: about 50 ms of Python, checked between
+  values (a frame that cannot fit is skipped before it is described), and
+  up to two more macro variables. Its own result is unaffected; a failure there costs only
   the sent-back values.

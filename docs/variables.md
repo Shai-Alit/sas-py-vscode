@@ -107,9 +107,10 @@ Small values come back with the run itself: a list, dict, tuple or set
 of modest size, and the first 100 rows of a small DataFrame. These open
 at once. Anything else is read by a small job when you open it, which
 takes about a second, and a DataFrame opens with its first 200 rows in
-that one job. Whatever has been opened is remembered until the next run,
-so going back up a level, reopening a tab or repeating a sort or filter is
-immediate.
+that one job. Whatever has been opened is remembered until the next run
+in the same session, so going back up a level, reopening a tab or
+repeating a sort or filter is immediate. All notebooks on one profile
+share a session, so a run in any of them counts.
 
 Opening never calls your own objects' methods, the same as the list. An
 item that is one of your objects is shown by its type name, such as
@@ -166,8 +167,8 @@ empties every list, since the next run will be on another session.
 ## What it costs
 
 Listing the variables, and sending back the small values described
-above, takes a few milliseconds inside Python at the end of each run (at
-most 50 ms on the values), and one request to SAS Viya once the run ends.
+above, takes a few milliseconds inside Python at the end of each run (about
+50 ms on the values), and one request to SAS Viya once the run ends.
 Opening anything that did not come back with the run is a job of its own,
 about a second, plus the sort on a large DataFrame (a few tenths of a
 second on a million rows). An answer too large for SAS macro variables

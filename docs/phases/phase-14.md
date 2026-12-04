@@ -190,7 +190,7 @@ scrubbed from what is recorded here.
   and answer travel as macro variables, values ride back with each run, a
   cache per surface, plus a name filter, hide options, a right-click menu
   and a column summary (ADR-0050 amended, Findings 14.16–14.21; manual
-  items 14.21–14.27).
+  items 14.21–14.28 pass).
 - ☐ 14d — the SAS Libraries tree refreshed by every run, following the
   active editor's session (decided); probe P6 done (Finding 14.10).
 - ☐ 14e — Sean's concurrency decision, then its ADR.
@@ -648,7 +648,7 @@ Opening a frame was three of them in a row.
   two reads. A value that does not fit opens with a job, as before.
   Serialising costs milliseconds at this size (Finding 14.21).
 - **A cache per surface** (`inspectCache.ts`). Every answer is kept until
-  the surface's next run: a level of a container, a frame, a summary and
+  the next run in the surface's session (see the adversarial pass below): a level of a container, a frame, a summary and
   each page by sort, filter and start. It is seeded with the values the run
   sent back. Answers about the value (`missing`, `changed` and the like)
   and failed jobs are not kept. Its limit is 16 million characters of JSON,
@@ -700,8 +700,47 @@ first-rows window, the summary source, a tab's scope and row lookup, and
 the sidebar's options and menu contributions.
 
 `npm run verify` green (2,471 unit; coverage 96.94/96.39/96.37/96.94);
-integration tier green (738 passing, pandas 3.0.3). The adversarial pass
-and manual items 14.21–14.27 are next, before any push.
+integration tier green (738 passing, pandas 3.0.3).
+
+**The adversarial pass** (Sean's, from the cowork clone, 2026-12-03)
+raised two findings worth fixing and four small ones. Each was checked
+against the code and all six were real; all are folded in:
+
+- **A cache shared one interpreter but was reset per surface.** Every
+  notebook on a profile shares one backend (ADR-0035), but a run's end
+  replaced only its own surface's cache, so after notebook A changed `df`,
+  notebook B opened the old `df` with no job, and a scroll past its first
+  rows paged the new one under the same signature. Now every other surface
+  on the run's backend takes the run's new cache and is told its namespace
+  changed, which marks its container tabs out of date (`model.ts`'s
+  `sharing`). Run File's own session is untouched.
+- **The 50 ms limit on sent-back values was checked only between values.**
+  A frame thousands of columns wide was described in full, its `dtypes`
+  rebuilt for every column, before being dropped for not fitting. A frame
+  whose columns times first rows cannot fit the room left, at 50 bytes a
+  column and 2 a cell (lower bounds), is now skipped before anything
+  describes it, and `columns()` reads `dtypes` once.
+- An inspection that left no answer while `SYSCC` said nothing failed now
+  reads the job's log, sends it to the log channel and reports its
+  traceback, rather than a bare "left no answer".
+- A job's `canceled` state is compared lower-cased, as `isTerminal` reads
+  it.
+- The inspect step clears `PYVIYA_IACC` too, so every answer variable is
+  cleared first, as its comment says.
+- A categorical column's summary counts its integer codes, so categories
+  that are user objects are never hashed or compared; the "never calls
+  user code" rule now holds for summaries without qualification.
+
+Also noted, not new: an inspection holds the busy guard until it ends or
+is cancelled, and `awaitJobEnd` has no time limit of its own, so a slow
+filter or a summary of a very large frame keeps the session busy until the
+user cancels. That was true with the log drain too; unchanged here.
+
+After the fixes: `npm run verify` green (2,474 unit; coverage
+96.95/96.39/96.38/96.95); integration tier green (740 passing). Manual
+item 14.28 was added for the shared cache (two notebooks on one
+profile). Manual items 14.21–14.28 pass (Sean, 2026-12-04), so the
+branch goes to its pull request.
 
 ---
 

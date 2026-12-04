@@ -22,9 +22,13 @@
  * exactly what the inspect helper would answer (`./helperProtocol.ts`'s
  * `VALUE_SOURCE`). They go in name order while they fit
  * {@link MAX_PREFETCH_BYTES}, and stop after {@link PREFETCH_SECONDS} of
- * Python time, so a namespace of large values costs a run no more than
- * that. An `ndarray` is sent only when pandas is already imported, since
- * describing one as a frame imports it.
+ * Python time. That limit is checked between values, so a frame is first
+ * checked against the room left: one whose columns times its first rows
+ * cannot fit, at the fewest bytes a column and a cell can take, is skipped
+ * before anything describes it. A namespace of large values therefore
+ * costs a run about that time, not the time to describe each. An `ndarray`
+ * is sent only when pandas is already imported, since describing one as a
+ * frame imports it.
  *
  * - **It never calls user code.** A type is read with `type()`, never
  *   `__class__`, and compared by identity only, never `==` or a hash, which a
@@ -97,8 +101,18 @@ export const PREFETCH_SLOTS = Math.ceil(
 export const PREFETCH_ROWS = 100;
 
 /** The Python time the helper spends on values to send back, in seconds,
- * before it stops looking. */
+ * before it stops looking. Checked between values, so one value can run
+ * past it; a frame that cannot fit is skipped before it is described. */
 export const PREFETCH_SECONDS = 0.05;
+
+/** The fewest bytes one column's description takes in a frame sent back:
+ * `{"field":"c0","label":"","dtype":"O","numeric":true},` is 52. A lower
+ * bound, for skipping a frame that cannot fit without describing it. */
+export const PREFETCH_COLUMN_BYTES = 50;
+
+/** The fewest bytes one cell of a frame's first rows takes: one character
+ * and a comma. A lower bound, as {@link PREFETCH_COLUMN_BYTES}. */
+export const PREFETCH_CELL_BYTES = 2;
 
 /**
  * The snapshot's size cap, in bytes. Half the macro variable's 65,534-byte
@@ -163,9 +177,12 @@ export const VARIABLES_SOURCE: readonly string[] = [
   "                if len(value) == 0:",
   "                    continue",
   "                result = children(value, [name])",
-  '            elif (module == "pandas" or module.startswith("pandas.")) and (kind_name == "DataFrame" or kind_name == "Series"):',
-  `                result = frame_answer(value, [name], ${String(PREFETCH_ROWS)})`,
-  '            elif module == "numpy" and kind_name == "ndarray" and "pandas" in sys.modules:',
+  '            elif ((module == "pandas" or module.startswith("pandas.")) and (kind_name == "DataFrame" or kind_name == "Series")) or (module == "numpy" and kind_name == "ndarray" and "pandas" in sys.modules):',
+  "                shape = value.shape",
+  "                width = 1 if len(shape) == 1 else int(shape[1])",
+  `                height = min(int(shape[0]), ${String(PREFETCH_ROWS)})`,
+  `                if width * (${String(PREFETCH_COLUMN_BYTES)} + ${String(PREFETCH_CELL_BYTES)} * height) > room:`,
+  "                    continue",
   `                result = frame_answer(value, [name], ${String(PREFETCH_ROWS)})`,
   "            else:",
   "                continue",

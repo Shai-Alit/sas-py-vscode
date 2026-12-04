@@ -13,6 +13,7 @@ import {
   noteFor,
   openKind,
   rowFor,
+  sharing,
   started,
   type VariableInspector,
 } from "../../src/variables/model";
@@ -114,6 +115,23 @@ describe("variables/model", () => {
       assert.notEqual(second.inspector, first.inspector);
       assert.equal(first.inspector?.has({ kind: "children", path }), false);
       assert.equal(second.inspector.has({ kind: "children", path }), true);
+    });
+
+    it("hands a run's cache to every other surface on the same backend, keeping their listings (14c-iii)", () => {
+      const shared = inspector();
+      const notebookA = ended(undefined, SNAPSHOT, shared);
+      const notebookB = ended(undefined, LATER, shared);
+      const runFile = ended(undefined, SNAPSHOT, inspector());
+      const next = ended(started(notebookA), LATER, shared);
+      assert.ok(next.inspector);
+      assert.notEqual(next.inspector, notebookB.inspector);
+
+      const rebased = sharing(notebookB, next.inspector);
+      assert.deepEqual(rebased, { ...notebookB, inspector: next.inspector });
+      // Another backend, the run's own surface, or one with no run yet.
+      assert.equal(sharing(runFile, next.inspector), undefined);
+      assert.equal(sharing(next, next.inspector), undefined);
+      assert.equal(sharing(started(undefined), next.inspector), undefined);
     });
 
     it("notes names that did not fit, and an empty namespace", () => {

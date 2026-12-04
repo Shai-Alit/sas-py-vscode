@@ -167,8 +167,11 @@ export const DESCRIBE_SOURCE: readonly string[] = [
  * sort keys and nulls worked out from built-in values, pandas' and NumPy's
  * own scalars and the standard library's dates and decimals, anything else
  * being `<TypeName>`. `summary` asks pandas for statistics only of
- * numeric, Boolean, datetime, string and categorical columns, whose values
- * pandas holds itself; an object column gets its counts alone. The one
+ * numeric, Boolean, datetime and string columns, whose values pandas holds
+ * itself; a categorical is counted by its integer codes, so its categories
+ * (which may be user objects) are never hashed or compared, only the most
+ * frequent one looked up by position; an object column gets its counts
+ * alone. The one
  * exception is `rows`' filter: `DataFrame.query()` runs the expression the
  * user typed.
  */
@@ -256,8 +259,9 @@ export const VALUE_SOURCE: readonly string[] = [
   "            level = index.get_level_values(n)",
   "            name = index.names[n]",
   '            found.append({"field": "i%d" % n, "label": "" if name is None else label(name), "dtype": str(level.dtype), "numeric": numeric(level.dtype)})',
+  "        dtypes = table.dtypes",
   "        for n in range(table.shape[1]):",
-  "            dtype = table.dtypes.iloc[n]",
+  "            dtype = dtypes.iloc[n]",
   '            found.append({"field": "c%d" % n, "label": label(table.columns[n]), "dtype": str(dtype), "numeric": numeric(dtype)})',
   "        return found",
   "    def signature(found):",
@@ -394,12 +398,18 @@ export const VALUE_SOURCE: readonly string[] = [
   '                entry["nulls"] = nulls',
   "                if dtype == object:",
   "                    pass",
+  '                elif str(dtype) == "category":',
+  "                    codes = series.cat.codes",
+  "                    counts = codes[codes >= 0].value_counts()",
+  '                    entry["unique"] = int(len(counts))',
+  "                    if len(counts):",
+  '                        entry["top"] = cell(series.cat.categories[int(counts.index[0])])',
   "                elif numeric(dtype):",
   '                    entry["min"] = cell(series.min())',
   '                    entry["max"] = cell(series.max())',
   '                    entry["mean"] = cell(series.mean())',
   '                    entry["std"] = cell(series.std())',
-  '                elif kinds.is_bool_dtype(dtype) or str(dtype) == "category" or kinds.is_string_dtype(dtype):',
+  "                elif kinds.is_bool_dtype(dtype) or kinds.is_string_dtype(dtype):",
   "                    counts = series.value_counts(dropna=True)",
   '                    entry["unique"] = int(len(counts))',
   "                    if len(counts):",

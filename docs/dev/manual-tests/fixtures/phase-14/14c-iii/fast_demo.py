@@ -1,4 +1,4 @@
-# Manual tests 14.21-14.27: values to find, open, copy and summarise.
+# Manual tests 14.21-14.27 (14.28 uses shared_a.ipynb and shared_b.ipynb): values to find, open, copy and summarise.
 import datetime
 import functools
 import time

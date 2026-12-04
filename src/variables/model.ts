@@ -14,7 +14,11 @@
  *
  * Each run that ends gives its surface a new {@link CachingInspector}
  * (14c-iii), holding the values the run sent back, so what is opened is
- * read from the run that listed it and kept only until the next.
+ * read from the run that listed it and kept only until the next. Every
+ * notebook on a profile shares one backend, and so one interpreter
+ * (ADR-0035), so a run in one changes what the others would open: each
+ * other surface on the same backend takes the new cache too
+ * ({@link sharing}).
  */
 
 import { type ExecutionBackend } from "../backend/backend";
@@ -94,6 +98,24 @@ export function ended(
     running: false,
     stale: true,
   };
+}
+
+/**
+ * Another surface's state once a run has ended whose cache is `latest`, or
+ * `undefined` if the run did not touch it. A surface whose cache stands in
+ * front of the same backend shares that run's interpreter, so its cache is
+ * replaced by the run's, which describes the namespace as it now is. Its
+ * listing is left as it was: it is still what its own last run saw.
+ */
+export function sharing(
+  state: SurfaceState,
+  latest: CachingInspector,
+): SurfaceState | undefined {
+  const own = state.inspector;
+  if (own === undefined || own === latest || own.backend !== latest.backend) {
+    return undefined;
+  }
+  return { ...state, inspector: latest };
 }
 
 /** Which note the view shows above its rows. */

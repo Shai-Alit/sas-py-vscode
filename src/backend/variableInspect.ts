@@ -156,6 +156,7 @@ export const INSPECT_BYTES: Uint8Array = new TextEncoder().encode(
  */
 export const INSPECT_STEP: readonly string[] = [
   `%let ${USER_SYSCC_NAME}=&syscc;`,
+  `%let ${INSPECT_SYSCC_NAME}=;`,
   `%let ${INSPECT_ANSWER_PREFIX}N=;`,
   ...Array.from(
     { length: MAX_ANSWER_CHUNKS },

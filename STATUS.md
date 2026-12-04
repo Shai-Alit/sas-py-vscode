@@ -257,11 +257,14 @@ entry "14c-ii — the Variables table".
 
 **14c-iii, opening a variable made fast, is built on
 `feat/14c-iii-fast-variables` (2026-12-03); `npm run verify` and the
-integration tier are green. Its adversarial pass and manual items
-14.21–14.27 come next, then its PR.** An inspection's request and answer
+integration tier are green, and its adversarial pass is done with every
+finding folded in; manual items 14.21–14.28 pass (2026-12-04). It is in
+review as its pull request.** An
+inspection's request and answer
 now travel as macro variables, and the job's end is a long poll on its
 state, so it costs about a second rather than three. Small values ride
-back with each run, and every answer is kept until the next run. The
+back with each run, and every answer is kept until the next run in that
+session. The
 sidebar gains a name filter, hide options and a right-click menu (Copy
 Name, Copy Value, Show Column Summary) ([ADR-0050](docs/adr/0050-variables-open-through-an-inspect-job.md)
 amended; Findings 14.16–14.21). See `phase-14.md`'s Runbook entry

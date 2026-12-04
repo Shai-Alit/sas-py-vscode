@@ -105,6 +105,15 @@ odd = pd.DataFrame(
     }
 )
 pivot = pd.DataFrame({"y": np.array([2020, 2021], dtype="int64"), "v": [1, 2]}).set_index("y").T
+class Tag:
+    def __hash__(self):
+        calls.append("hash")
+        return 1
+    def __eq__(self, other):
+        calls.append("eq")
+        return self is other
+tag_a, tag_b = Tag(), Tag()
+tagged = pd.DataFrame({"t": pd.Categorical([tag_b, tag_a, tag_b], categories=[tag_a, tag_b])})
 `;
 
 const EPILOGUE = `
@@ -566,6 +575,23 @@ describe("inspect helper under a real Python (14c-ii)", function () {
       const category = odd.columns.find((column) => column.label === "cat");
       assert.equal(category?.unique, 3);
       assert.equal(category.mean, undefined);
+      // Categories that are user objects are counted by their codes, so
+      // none is hashed or compared.
+      const tagged = run(
+        { kind: "summary", path: { name: "tagged", steps: [] } },
+        true,
+      );
+      assert.deepEqual(tagged.calls, []);
+      assert.equal(tagged.result?.kind, "summary");
+      assert.deepEqual(tagged.result.columns[0], {
+        field: "c0",
+        label: "t",
+        dtype: "category",
+        count: 3,
+        nulls: 0,
+        unique: 2,
+        top: "<Tag>",
+      });
     });
 
     it("refuses to summarise what is not a frame", () => {

@@ -5674,14 +5674,62 @@ describe("ProcPythonBackend: inspecting a variable (14c-ii, 14c-iii's transport)
     assert.equal(uploads(requests).filter((body) => body === helper).length, 2);
   });
 
-  it("reports an inspection that left no answer", async () => {
+  it("reports an inspection that left no answer, with its log", async () => {
+    const background: string[] = [];
+    const { client, requests } = router({
+      syscc: "0",
+      logLines: [
+        line("Traceback (most recent call last):"),
+        line('  File "<string>", line 1, in <module>'),
+        line("MemoryError: out"),
+      ],
+    });
+    const backend = backendWith(client, background);
+    await backend.connect();
+    const result = await backend.inspect(REQUEST);
+    assert.ok(!result.ok);
+    assert.equal(result.problem.code, "backend-failed");
+    assert.match(result.reason, /left no answer: MemoryError: out/);
+    assert.ok(
+      background.some(
+        (entry) =>
+          entry.includes("left no answer") && entry.includes("MemoryError"),
+      ),
+      background.join("\n"),
+    );
+    assert.equal(rels(requests, "log"), 1);
+  });
+
+  it("reports an inspection that left no answer and no traceback", async () => {
     const { client } = router({ syscc: "0", inspectSyscc: "0" });
     const backend = backendWith(client);
     await backend.connect();
     const result = await backend.inspect(REQUEST);
     assert.ok(!result.ok);
     assert.equal(result.problem.code, "backend-failed");
-    assert.match(result.reason, /left no answer/);
+    assert.match(result.reason, /left no answer$/);
+  });
+
+  it("counts a job that ended cancelled as cancelled, in whatever case the state comes", async () => {
+    const { client, requests } = router({
+      syscc: "0",
+      inspectSyscc: "0",
+      stateGate: Promise.resolve(
+        ok(undefined, {
+          status: 200,
+          contentType: "text/plain",
+          text: "Canceled",
+          body: undefined,
+        }),
+      ),
+      inspectAnswer: children,
+    });
+    const backend = backendWith(client);
+    await backend.connect();
+    const result = await backend.inspect(REQUEST);
+    assert.ok(!result.ok);
+    assert.equal(result.problem.code, "cancelled");
+    assert.equal(rels(requests, "variables"), 0);
   });
 
   it("reports a failed read of the answer", async () => {

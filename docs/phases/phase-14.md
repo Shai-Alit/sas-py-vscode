@@ -190,7 +190,9 @@ scrubbed from what is recorded here.
   and answer travel as macro variables, values ride back with each run, a
   cache per surface, plus a name filter, hide options, a right-click menu
   and a column summary (ADR-0050 amended, Findings 14.16–14.21; manual
-  items 14.21–14.28 pass).
+  items 14.21–14.28 pass;
+  [PR #262](https://github.com/Shai-Alit/sas-py-vscode/pull/262), squash
+  `513078b`, merged 2026-12-04).
 - ☐ 14d — the SAS Libraries tree refreshed by every run, following the
   active editor's session (decided); probe P6 done (Finding 14.10).
 - ☐ 14e — Sean's concurrency decision, then its ADR.
@@ -739,8 +741,16 @@ user cancels. That was true with the log drain too; unchanged here.
 After the fixes: `npm run verify` green (2,474 unit; coverage
 96.95/96.39/96.38/96.95); integration tier green (740 passing). Manual
 item 14.28 was added for the shared cache (two notebooks on one
-profile). Manual items 14.21–14.28 pass (Sean, 2026-12-04), so the
-branch goes to its pull request.
+profile). Manual items 14.21–14.28 pass (Sean, 2026-12-04).
+
+**Merged 2026-12-04** as [PR #262](https://github.com/Shai-Alit/sas-py-vscode/pull/262) (squash `513078b`). Codex raised
+one Major finding: a frame is cached by its path alone, ignoring
+`firstRows`, so a frame sent back with the run would never fetch rows past
+its first 100. Checked and not a defect: `firstRowsPage` returns nothing
+for a window the cached rows do not cover, and `FrameTableSource` then
+pages it with a `rows` job (covered by `variables-webview-model.test.ts`,
+and by manual item 14.22's second hundred). Answered on the thread; no
+change.
 
 ---
 

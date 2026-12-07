@@ -1,6 +1,6 @@
 # ADR-0027 — `LibraryAdapter` is one concrete class, and it borrows the active profile's session rather than owning a connection
 
-- **Status:** Accepted
+- **Status:** Accepted; amended 2026-09-09 and 2026-12-04 (slice 14d, below)
 - **Date:** 2026-09-09
 - **Decides:** the shape of `src/data/`'s `LibraryAdapter` — whether Phase 7
   ports upstream `vscode-sas-extension`'s `LibraryAdapterFactory` /

@@ -229,63 +229,25 @@ from release PR [#252](https://github.com/Shai-Alit/sas-py-vscode/pull/252)
 (squash `0ecc590`). The post-publish manual pass (D7) is Sean's to run. There
 is still no next phase; a patch release follows only if a fix is needed.
 
-**Phase 14 (Workspace insight and concurrency) opened 2026-11-27 — Sean's
-call, from a user request — and is complete as of 2026-12-07; its
-housekeeping checkpoint is next.** Read
-[`docs/phases/phase-14.md`](docs/phases/phase-14.md). 14a (scoping and
-probes, Findings 14.1–14.10) merged as
-[PR #256](https://github.com/Shai-Alit/sas-py-vscode/pull/256) (squash
-`4d2ed76`). **14b (quiet Pylance's "stub only" warning) merged 2026-12-01 as
-[PR #258](https://github.com/Shai-Alit/sas-py-vscode/pull/258)** (squash
-`59788f3`); manual items 14.1–14.5 pass. The same day, the dev-tooling bump
-([PR #257](https://github.com/Shai-Alit/sas-py-vscode/pull/257), squash
-`ca91519`) cleared the 30 dev-tree advisories main had built up. Requirement (Sean): the Variables view and the
-SAS Libraries tree refresh themselves when a user runs code. **14c (the
-Variables view) merged 2026-12-02 as
-[PR #260](https://github.com/Shai-Alit/sas-py-vscode/pull/260)** (squash
-`ef21af6`), snapshot through a byte-capped macro variable (Findings
-14.11–14.13); manual items 14.6–14.12 pass.
+**Phase 14 (Workspace insight and concurrency) is complete — 14a–14e all
+merged or decided, 2026-11-27 to 2026-12-07.** Opened by Sean from a user
+request. A Variables view that refreshes after every run and opens a
+variable in a tab or the data viewer
+([ADR-0050](docs/adr/0050-variables-open-through-an-inspect-job.md)),
+Pylance's "stub only" warning quieted for Viya-only imports, and the SAS
+Libraries and CAS trees refreshed after every run, following the active
+editor's session ([ADR-0027](docs/adr/0027-library-adapter-shape.md)
+amended). 14e decided no concurrency change, so ADR-0012 stands. Findings
+14.1–14.22 and the slice-by-slice account are in
+[`docs/phases/phase-14.md`](docs/phases/phase-14.md). Final merge: 14d as
+[PR #263](https://github.com/Shai-Alit/sas-py-vscode/pull/263), squash
+`cb4ba09`. **The Phase 14 housekeeping (`HOUSEKEEPING.md`) ran
+2026-12-07** — see the "Phase 14 housekeeping" section below. The full
+narrative has moved to [`docs/status-archive.md`](docs/status-archive.md),
+per this file's own archival rule.
 
-**14c-ii, a Spyder-style Variables table, merged 2026-12-03 as
-[PR #261](https://github.com/Shai-Alit/sas-py-vscode/pull/261)** (squash
-`8a8cbf5`); manual items 14.13–14.20 pass. A sortable webview grid
-replaces 14c's tree, and a double-click opens a variable: a container in an
-editor tab you can drill into, a DataFrame, Series or array in the data
-viewer, paged from pandas. Each open is a small inspect job in the
-session that ran the code ([ADR-0050](docs/adr/0050-variables-open-through-an-inspect-job.md),
-amending ADR-0015; Findings 14.14–14.15). See `phase-14.md`'s Runbook
-entry "14c-ii — the Variables table".
-
-**14c-iii, opening a variable made fast, merged 2026-12-04 as
-[PR #262](https://github.com/Shai-Alit/sas-py-vscode/pull/262)** (squash
-`513078b`); manual items 14.21–14.28 pass. An inspection's request and
-answer now travel as macro variables, and the job's end is a long poll on its
-state, so it costs about a second rather than three. Small values ride
-back with each run, and every answer is kept until the next run in that
-session. The
-sidebar gains a name filter, hide options and a right-click menu (Copy
-Name, Copy Value, Show Column Summary) ([ADR-0050](docs/adr/0050-variables-open-through-an-inspect-job.md)
-amended; Findings 14.16–14.21). See `phase-14.md`'s Runbook entry
-"14c-iii — opening a variable made fast".
-
-**14d, the libraries trees refreshed by every run, merged 2026-12-07 as
-[PR #263](https://github.com/Shai-Alit/sas-py-vscode/pull/263)** (squash
-`cb4ba09`); manual items 14.29–14.31 pass. When a run ends, SAS Libraries
-re-reads the session that ran it through its own REST relations (Sean
-chose this over Plan item 4's fixed `dictionary` step), reusing each
-library's detail it has already read, so a refresh costs about the
-`librefs` collection plus each expanded library (Finding 14.22). The tree
-follows the active editor's session, Run File's or the notebooks', and the
-CAS tree refreshes on the same event. ADR-0027 amended. See
-`phase-14.md`'s Runbook entry "14d".
-
-**14e, the concurrency decision, was decided 2026-12-07 (Sean): no
-change.** None of background runs through Job Execution, a utility
-session, or SAS/CONNECT helpers (blocked here — Finding 14.6) is built;
-14c and 14d already give what the phase was opened for. ADR-0012 stands,
-so no ADR. See `phase-14.md`'s Runbook entry "14e decided". **Next: the
-Phase 14 housekeeping checkpoint (`HOUSEKEEPING.md`).** F1 is not part of
-Phase 14.
+**There is no next phase.** As after Phase 13, nothing is planned: a new
+phase starts only if Sean adds features (`PRODUCTION_PLAN.md` §8).
 
 ## Phase 5→6 housekeeping — done 2026-09-09
 
@@ -597,6 +559,46 @@ call, the same day). The outcomes:
   `docs/phases/phase-13.md`, was left as is: the archive moves text
   verbatim and rebases only the targets, as the Phase 12 section does.
 
+## Phase 14 housekeeping — done 2026-12-07
+
+There is no Phase 15 to start: nothing is planned after Phase 14. The
+outcomes:
+
+- **ADRs correct; two index rows brought up to date.** ADR-0050 (new,
+  amended by 14c-iii) and ADR-0027 (amended by 14d) were right, but their
+  rows in `docs/adr/README.md` read only "Accepted". Both now name their
+  amendments, as other rows do, and ADR-0027's own Status line does too.
+  ADR-0012 is unchanged by 14e.
+- **Punch list complete.** 14a–14e are ticked: merged, or decided (14e).
+  Three loose ends had no slice to land in, and are carried forward below,
+  unscheduled (Sean's call).
+- **Plan updated.** `PRODUCTION_PLAN.md` §8 gets a closing amendment:
+  Phase 14 is done, ADR-0012 stands, and nothing is planned after it.
+  Coverage thresholds (`.c8rc.json`, 95.8/95.8/95.6/95.4) are cleared by
+  the last run (96.96/96.41/96.44/96.96), so no ratchet is needed.
+  `RUNBOOK.md` holds nothing Phase 14-specific.
+- **CHANGELOG gap closed.** `[Unreleased]` described 14c's Variables view
+  but nothing 14c-ii or 14c-iii added: opening a variable, the sortable
+  table, the filter, hide options and the right-click menu. An **Added**
+  entry now covers them.
+- **`STATUS.md` trimmed.** Phase 14's narrative and its phase-index row
+  moved to `docs/status-archive.md`, with links rebased to that folder.
+- **No scratch or pending files** existed to reconcile.
+- **Manual tests complete.** All of 14.1–14.31 pass. Item 14.13 read
+  `- x ]` and so rendered without its tick; fixed (`phase-14.md` already
+  recorded 14.13–14.20 as passing). No new manual tests are needed: each
+  slice had its own items, and 14e built nothing.
+- **Dependency advisories: two new, both dev-tree, both handled here.**
+  `scripts/check-audit.mjs` was failing on `main`.
+  GHSA-3924-r96c-gp9w (minimatch 11.0.9, low; Dependabot #43) reaches
+  the tree through eslint and typescript-eslint, whose `^11.0.5` and
+  `^11.0.1` ranges admit the fixed 11.0.10, so `npm update minimatch`
+  cleared it with a lockfile refresh. GHSA-c6wh-w8c3-cv3g (glob ≤ 14.0.5,
+  moderate) is fixed only in 14.0.6, outside every parent's range, the
+  same as the two glob entries already carried; it is added to
+  `scripts/advisory-allowlist.json` with the same 2027-03-01 expiry. No
+  production-tree advisory.
+
 ## Open items carried forward
 
 - **Open VSX namespace claim — closed, confirmed 2026-09-22.** The `shai-alit`
@@ -645,6 +647,26 @@ inserted ahead of it) (`docs/phases/phase-12.md`), added at the Phase
   See `phase-11.md`'s "New feature candidates" list. **Scheduled
   2026-09-24 as Phase 13 slice 13d** (backlog sweep).
 
+- **Phase 14 loose ends — carried forward unscheduled, 2026-12-07
+  (Sean's call at the Phase 14 housekeeping).** None has a phase; each is
+  recorded in [`docs/phases/phase-14.md`](docs/phases/phase-14.md).
+  - *Queue inspections in the backend* (14c-ii follow-up). Two viewers
+    on one session, or a double-click while a page loads, meet `busy`
+    and the sidebar says "A run is in progress". Queueing inside
+    `ProcPythonBackend.inspect` changes ADR-0050's "fails with `busy`"
+    contract, so it needs an amendment. 14e's decision does not settle
+    it: that was about running alongside a run, this is two inspections
+    colliding with none running.
+  - *Refresh an open data viewer after a run* (14c-ii follow-up). Pages
+    already held stay as read; later pages read the new namespace. A fix
+    needs a host-to-webview "start over" message in the data viewer,
+    which the SAS table viewer shares.
+  - *A stale table node checked against the wrong session* (14d known
+    gap). Clicked during the refresh after an editor switch, a node from
+    the previous surface is checked for busy against the new surface's
+    session, though its reads follow its own session's links. A narrow
+    window.
+
 - **Open bugs** are listed in the current phase file's "Bugs found in this
   phase" section. Phase 12's three (B12.1–B12.3,
   [`docs/phases/phase-12.md`](docs/phases/phase-12.md)) are all fixed and
@@ -691,7 +713,9 @@ housekeeping checkpoint. Phase 12's own narrative — 12a–12r, the MCP move
 to Phase 13, and its phase-index row — was appended 2026-09-29 at the Phase
 12→13 housekeeping checkpoint. Phase 13's own narrative — 13a–13p, the
 MCP server's removal, and its phase-index row — was appended 2026-10-02 at
-the Phase 13 housekeeping checkpoint. Per-phase detail
+the Phase 13 housekeeping checkpoint. Phase 14's own narrative — 14a–14e,
+the 14e decision, and its phase-index row — was appended 2026-12-07 at the
+Phase 14 housekeeping checkpoint. Per-phase detail
 (plan, punch list, probe findings) is bundled in each
 `docs/phases/phase-N.md`.
 
@@ -721,7 +745,7 @@ the Phase 13 housekeeping checkpoint. Per-phase detail
 | 11 — Remaining parity gaps | ✅ **done — 11a–11e all merged, 2026-09-17–21** (interactive window; CAS/SWAT SQL passthrough; pre-release bugs; CAS table properties/CSV export; session startup). AI-agent integration and CSV-guard research moved to Phase 12, 2026-09-22 ([ADR-0037](docs/adr/0037-ai-agent-integration-approach.md)). Three decided-to-build follow-ups (large-table confirmation for SAS library tables, a `CasProblem` for an oversized response, autoExec-error text) folded into Phase 12 as slice 12e, not started. Final PRs [#192](https://github.com/Shai-Alit/sas-py-vscode/pull/192)/[#193](https://github.com/Shai-Alit/sas-py-vscode/pull/193)/[#194](https://github.com/Shai-Alit/sas-py-vscode/pull/194)/[#195](https://github.com/Shai-Alit/sas-py-vscode/pull/195)/[#197](https://github.com/Shai-Alit/sas-py-vscode/pull/197)/[#199](https://github.com/Shai-Alit/sas-py-vscode/pull/199). `npm run verify` green (1,856 unit; coverage 96.38/95.85/96.16/96.38); `npm run test:integration` green (495 passing). Phase 11→12 housekeeping ran and closed 2026-09-22 (see above). | `docs/phases/phase-11.md` |
 | 12 — AI-agent integration | ✅ **done — every slice merged, decided or moved, 2026-09-22–29.** Agent Skill, CSV formula guard, inline graphics ([ADR-0038](docs/adr/0038-every-run-is-wrapped-in-a-named-ods-destination.md)), session-poisoning fix ([ADR-0039](docs/adr/0039-every-job-switches-syntax-check-mode-off.md)), scheme rename for coexistence with the SAS extension ([ADR-0040](docs/adr/0040-every-uri-scheme-is-the-extensions-own.md)), Python startup snippet ([ADR-0041](docs/adr/0041-startup-snippet-is-a-separate-step-in-the-same-job.md)), reusable CAS connection, licence gate. 12o/12p (MCP server) moved to Phase 13 as 13l/13m. Final PR [#226](https://github.com/Shai-Alit/sas-py-vscode/pull/226), squash `7063b9c`. `npm run verify` green (2,018 unit; coverage 96.24/96.07/95.96/96.24); `npm run test:integration` green (544 passing). Phase 12→13 housekeeping ran and closed 2026-09-29 (see above). | `docs/phases/phase-12.md` |
 | 13 — Feature completion | ✅ **done — every slice merged, decided, dropped or moved, 2026-09-30–10-02; the last planned phase.** SAS Content upload/download and Copy/Paste, notebook cell results and a DataFrame grid, the SAS Server view, the Commands view, a snippet library, polish. The MCP server was removed before any release ([ADR-0044](docs/adr/0044-the-mcp-server-for-claude-code-is-removed.md)). Final PR [#245](https://github.com/Shai-Alit/sas-py-vscode/pull/245), squash `1e92dbd`; released in `v0.1.6`, 2026-10-02. `npm run verify` green (2,307 unit; coverage 96.70/96.36/96.66/96.70); `npm run test:integration` green (647 passing). Phase 13 housekeeping ran and closed 2026-10-02 (see above). | `docs/phases/phase-13.md` |
-| 14 — Workspace insight and concurrency | ✅ **done — every slice merged or decided, 2026-11-27–12-07 (opened by Sean from a user request).** 14a scoping and probes written (Findings 14.1–14.10); 14b (Pylance severity override) merged 2026-12-01 ([PR #258](https://github.com/Shai-Alit/sas-py-vscode/pull/258), squash `59788f3`); 14c (Variables view) merged 2026-12-02 ([PR #260](https://github.com/Shai-Alit/sas-py-vscode/pull/260), squash `ef21af6`); 14c-ii (Spyder-style Variables table, ADR-0050, Findings 14.14–14.15) merged 2026-12-03 ([PR #261](https://github.com/Shai-Alit/sas-py-vscode/pull/261), squash `8a8cbf5`); 14c-iii (opening a variable made fast, ADR-0050 amended, Findings 14.16–14.21) merged 2026-12-04 ([PR #262](https://github.com/Shai-Alit/sas-py-vscode/pull/262), squash `513078b`); 14d (libraries trees refreshed after every run, ADR-0027 amended, Finding 14.22) merged 2026-12-07 ([PR #263](https://github.com/Shai-Alit/sas-py-vscode/pull/263), squash `cb4ba09`); 14e (concurrency) decided 2026-12-07: no change, ADR-0012 stands. Housekeeping next. | `docs/phases/phase-14.md` |
+| 14 — Workspace insight and concurrency | ✅ **done — 14a–14e all merged or decided, 2026-11-27–12-07.** Variables view ([ADR-0050](docs/adr/0050-variables-open-through-an-inspect-job.md)), Pylance "stub only" warning quieted, SAS Libraries and CAS trees refreshed by every run (ADR-0027 amended); 14e: no concurrency change, ADR-0012 stands. Final PR [#263](https://github.com/Shai-Alit/sas-py-vscode/pull/263), squash `cb4ba09`. `npm run verify` green (2,487 unit; coverage 96.96/96.41/96.44/96.96); `npm run test:integration` green (743 passing). Phase 14 housekeeping ran 2026-12-07 (see above). | `docs/phases/phase-14.md` |
 
 Each phase file bundles everything that phase needs: the plan section
 (architecture, scope), the runbook punch list (commands, order, barriers), and

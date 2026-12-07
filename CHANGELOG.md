@@ -20,6 +20,17 @@ called out under **Changed** with a migration note.
   objects' `__repr__` or `__len__`, and a DataFrame shows its shape and
   size, not its contents. See [The Variables view](docs/variables.md).
 
+- **Open a variable from the Variables view.** The view is now a table you
+  can sort by any column. Double-click a list, dict, tuple or set to see its
+  items in an editor tab, going deeper a level at a time, or a pandas
+  DataFrame or Series, or a NumPy array, to page through it in the data
+  viewer, sorted by pandas and filtered with a `DataFrame.query()`
+  expression. Small values open at once and others in about a second. Type
+  in the box above the table to filter by name, hide private names or
+  functions and classes, and right-click a row for **Copy Name**, **Copy
+  Value** or, on a DataFrame or Series, **Show Column Summary**. See
+  [Opening a variable](docs/variables.md#opening-a-variable).
+
 ### Changed
 
 - **The SAS Libraries and CAS trees refresh themselves after a run.** A

@@ -1084,6 +1084,14 @@ carries the 1.0.0 version bump.
 > The concurrency outcome may amend ADR-0012 and is put to Sean as its own
 > decision. See `docs/phases/phase-14.md`.
 
+> **Amended 2026-12-07 (Sean's own call): Phase 14 is done, and the
+> concurrency decision is no change.** 14b–14d shipped the stub-warning fix,
+> the Variables view and the self-refreshing libraries trees; 14e built none
+> of the three concurrency options, so ADR-0012 stands unamended. Nothing is
+> planned after Phase 14: as after Phase 13, a new phase starts only if Sean
+> adds features. Three loose ends are carried forward, unscheduled, in
+> `STATUS.md`. See `docs/phases/phase-14.md`'s "14e decided" Runbook entry.
+
 > **What 1.0 does not require.** The second execution backend does not
 > gate it. That work was all of Phase 13 when this paragraph was written
 > (renumbered from Phase 12 on 2026-09-22 — see the amendment above); since

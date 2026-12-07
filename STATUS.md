@@ -598,6 +598,9 @@ outcomes:
   same as the two glob entries already carried; it is added to
   `scripts/advisory-allowlist.json` with the same 2027-03-01 expiry. No
   production-tree advisory.
+- **Merged** 2026-12-07 as
+  [PR #264](https://github.com/Shai-Alit/sas-py-vscode/pull/264), squash
+  `0d97009`.
 
 ## Open items carried forward
 

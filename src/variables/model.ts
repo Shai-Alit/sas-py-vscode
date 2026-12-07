@@ -58,6 +58,42 @@ export interface VariablesSink {
   forgetAll(): void;
 }
 
+/**
+ * `sink`, which also tells `onEnded` the surface each time a run ends with
+ * a snapshot, after `sink` has heard it (14d). The run paths report to one
+ * sink; this is how the library trees learn a run ended without the run
+ * paths knowing them.
+ *
+ * Only a run that delivered a snapshot counts. A snapshot exists only when
+ * the run's `done` settled with an outcome: its job reached its end in the
+ * session, and the submission guard was released first. A cancelled run
+ * delivers none, and its statement may still be running server-side
+ * (Finding 76), where a library read would wait behind it (Finding 7.3).
+ * Nor does a run whose path threw before `done` settled, while the guard
+ * may still be held. A run whose snapshot alone failed is skipped too: the
+ * trees then wait for a manual refresh or the next run.
+ */
+export function alsoOnRunEnded(
+  sink: VariablesSink,
+  onEnded: (surface: string) => void,
+): VariablesSink {
+  return {
+    runStarted: (surface) => {
+      sink.runStarted(surface);
+    },
+    runEnded: (surface, snapshot, inspector) => {
+      sink.runEnded(surface, snapshot, inspector);
+      if (snapshot !== undefined) onEnded(surface);
+    },
+    forget: (surface) => {
+      sink.forget(surface);
+    },
+    forgetAll: () => {
+      sink.forgetAll();
+    },
+  };
+}
+
 /** One surface's state. */
 export interface SurfaceState {
   readonly snapshot?: VariablesSnapshot;

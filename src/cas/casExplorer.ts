@@ -36,6 +36,16 @@
  * (`src/data/dataViewerPanel.ts`) the "SAS Libraries" tree's own
  * `pythonOnViya.openTable` already shares, per 8c's own
  * `TableSource`-generalization ([`docs/phases/phase-8.md`]).
+ *
+ * ## 14d: refreshed after a run
+ *
+ * Python can change CAS tables, through `swat` or SAS code, which no
+ * compute-side read sees, so the tree also refreshes when any run that
+ * delivered its snapshot ends (`alsoOnRunEnded`), if it is visible. A
+ * hidden tree refreshes when it is next shown, as before. It reads CAS
+ * directly, with no session to follow, so every such run counts. It lists
+ * global tables only, so a table loaded into the user's own CAS session
+ * and not promoted is not among them.
  */
 
 import * as vscode from "vscode";
@@ -68,6 +78,8 @@ export type CasProfileSource = Pick<ProfileStore, "active" | "onDidChange">;
 export interface CasAuthEvents {
   readonly onDidChangeSessions: vscode.Event<unknown>;
   readonly onDidSignOut: vscode.Event<unknown>;
+  /** (14d) Fires when a run ends, in any session. */
+  readonly onDidEndRun: vscode.Event<unknown>;
 }
 
 type Account = vscode.AuthenticationSessionAccountInformation;
@@ -228,6 +240,9 @@ export function registerCasExplorer(
     authEvents.onDidSignOut(() => {
       session.clear();
       provider.refresh();
+    }),
+    authEvents.onDidEndRun(() => {
+      if (view.visible) provider.refresh();
     }),
   );
 

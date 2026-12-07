@@ -151,10 +151,56 @@ export interface RowsPage {
   readonly count: number | undefined;
 }
 
+/**
+ * The rich detail of each library a session's last listing returned, so a
+ * listing after a run follows `self` only for librefs it has not seen
+ * (14d). Listing every library's detail costs one request each: 17
+ * requests and 4.7 s for verde's 15 libraries, against 0.5 s for the
+ * `librefs` collection alone (Finding 14.22), and neither collection
+ * carries an `ETag` to ask whether anything changed.
+ *
+ * Kept for one session at a time, by libref: a detail's links name its
+ * session, and a libref is unique within one. A listing in another session
+ * starts afresh, so the tree keeps one cache per session manager (Run
+ * File's, and the notebooks'), and switching between them reuses each.
+ * Each listing keeps only the librefs it returned, so a cleared libref is
+ * forgotten. A libref the user's code reassigned under the same name keeps
+ * its earlier detail, links included, until {@link clear}; what a reassigned
+ * libref's kept `tables` link then lists has not been probed (Finding 14.22),
+ * so the Refresh button clears this and reads everything.
+ */
+export class LibraryDetailCache {
+  private sessionId: string | undefined;
+  private byName = new Map<string, LibraryItem>();
+
+  /** The detail `sessionId` last listed for `name`, if it did. */
+  lookup(sessionId: string, name: string): LibraryItem | undefined {
+    return sessionId === this.sessionId ? this.byName.get(name) : undefined;
+  }
+
+  /** Replaces what is kept with `sessionId`'s latest listing. */
+  keep(sessionId: string, libraries: readonly LibraryItem[]): void {
+    this.sessionId = sessionId;
+    this.byName = new Map(libraries.map((each) => [each.name, each]));
+  }
+
+  /** Forgets everything, so the next listing reads every detail. */
+  clear(): void {
+    this.sessionId = undefined;
+    this.byName = new Map();
+  }
+}
+
 export class LibraryAdapter {
+  /**
+   * @param details When given, {@link getLibraries} reads a library's
+   *   detail only if `details` does not already hold it for this session,
+   *   and leaves its listing there for the next call (14d).
+   */
   constructor(
     private readonly sessions: LibrarySessionSource,
     readonly profileId: string,
+    private readonly details?: LibraryDetailCache,
   ) {}
 
   /**
@@ -168,6 +214,8 @@ export class LibraryAdapter {
    * entry on its own `self` link for the rich representation (Findings
    * 7.2/7.5) — the same two-tier fetch upstream's `getLibraries` makes,
    * `client.send({ link: self })` rather than a composed URL (ADR-0027).
+   * With a {@link LibraryDetailCache}, the follow-up is made only for a
+   * libref this session has not listed before (14d).
    *
    * An entry with no `self` link, or whose follow-up does not answer with a
    * library representation, is dropped rather than failing the whole
@@ -199,6 +247,12 @@ export class LibraryAdapter {
       const self = findLink(stub.links, SELF_REL);
       if (self === undefined) continue;
 
+      const known = this.details?.lookup(session.id, stub.name);
+      if (known !== undefined) {
+        libraries.push(known);
+        continue;
+      }
+
       const richResult = await client.send({
         link: self,
         ...withSignal(signal),
@@ -209,6 +263,7 @@ export class LibraryAdapter {
       if (rich === undefined) continue;
       libraries.push(rich);
     }
+    this.details?.keep(session.id, libraries);
     return { ok: true, value: libraries };
   }
 

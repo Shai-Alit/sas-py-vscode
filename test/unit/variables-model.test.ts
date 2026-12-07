@@ -6,6 +6,7 @@ import assert from "node:assert/strict";
 import { type VariablesSnapshot } from "../../src/backend/variablesSnapshot";
 import { CachingInspector } from "../../src/variables/inspectCache";
 import {
+  alsoOnRunEnded,
   ended,
   formatBytes,
   isCallable,
@@ -16,6 +17,7 @@ import {
   sharing,
   started,
   type VariableInspector,
+  type VariablesSink,
 } from "../../src/variables/model";
 
 const SNAPSHOT: VariablesSnapshot = {
@@ -326,5 +328,39 @@ describe("variables/model: the sidebar's hide options (14c-iii)", () => {
     assert.ok(isPrivate("_x"));
     assert.ok(isPrivate("__dunder__"));
     assert.ok(!isPrivate("x_"));
+  });
+});
+
+describe("variables/model: alsoOnRunEnded (14d)", () => {
+  it("passes every call through, and reports the end of a run that delivered a snapshot after the sink hears it", () => {
+    const heard: string[] = [];
+    const sink: VariablesSink = {
+      runStarted: (surface) => heard.push(`started ${surface}`),
+      runEnded: (surface, snapshot, backend) =>
+        heard.push(
+          `ended ${surface} ${String(snapshot === SNAPSHOT)} ${String(backend !== undefined)}`,
+        ),
+      forget: (surface) => heard.push(`forget ${surface}`),
+      forgetAll: () => heard.push("forgetAll"),
+    };
+    const both = alsoOnRunEnded(sink, (surface) =>
+      heard.push(`told ${surface}`),
+    );
+
+    both.runStarted("a");
+    both.runEnded("a", SNAPSHOT, inspector());
+    both.runEnded("b", undefined);
+    both.forget("a");
+    both.forgetAll();
+
+    assert.deepEqual(heard, [
+      "started a",
+      "ended a true true",
+      "told a",
+      // No snapshot (cancelled, threw, or the capture failed): not told.
+      "ended b false false",
+      "forget a",
+      "forgetAll",
+    ]);
   });
 });

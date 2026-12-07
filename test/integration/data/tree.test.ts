@@ -10,6 +10,8 @@ import {
   type LibraryAdapter,
 } from "../../../src/data/adapter";
 import { SasLibraryTreeProvider } from "../../../src/data/dataTree";
+import { localiseDataProblem } from "../../../src/data/messages";
+import { type DataProblem } from "../../../src/data/problems";
 import { type DataItem, type LibraryItem } from "../../../src/data/types";
 
 /**
@@ -60,19 +62,28 @@ function adapterReturning(
   } as unknown as LibraryAdapter;
 }
 
-function makeProvider(adapter: LibraryAdapter | undefined): {
+function makeProvider(
+  adapter: LibraryAdapter | undefined,
+  notConnected?: (adapter: LibraryAdapter) => string | undefined,
+): {
   provider: SasLibraryTreeProvider;
   errors: string[];
   forgotten: string[];
+  forgottenBy: LibraryAdapter[];
 } {
   const { channel, errors } = fakeLog();
   const forgotten: string[] = [];
+  const forgottenBy: LibraryAdapter[] = [];
   const provider = new SasLibraryTreeProvider(
     () => adapter,
     channel,
-    (profileId) => forgotten.push(profileId),
+    (profileId, by) => {
+      forgotten.push(profileId);
+      forgottenBy.push(by);
+    },
+    notConnected,
   );
-  return { provider, errors, forgotten };
+  return { provider, errors, forgotten, forgottenBy };
 }
 
 describe("SasLibraryTreeProvider", () => {
@@ -158,5 +169,74 @@ describe("SasLibraryTreeProvider", () => {
     await provider.getChildren();
 
     assert.deepEqual(forgotten, []);
+  });
+
+  it("says what the caller gives instead of the usual sentence when not connected (14d)", async () => {
+    const { provider } = makeProvider(
+      adapterReturning({
+        ok: false,
+        reason: "no active SAS Viya session for browsing libraries",
+        problem: { code: "not-connected" },
+      }),
+      () => "Run a cell first.",
+    );
+
+    const [node] = await provider.getChildren();
+
+    assert.ok(node !== undefined);
+    assert.equal(provider.getTreeItem(node).label, "Run a cell first.");
+  });
+
+  it("keeps the usual sentence for any other failure, whatever the caller gives (14d)", async () => {
+    const problem: DataProblem = {
+      code: "compute",
+      problem: { code: "forbidden", error: { status: 403, message: "" } },
+    };
+    const { provider } = makeProvider(
+      adapterReturning({
+        ok: false,
+        reason: "the compute service refused the request",
+        problem,
+      }),
+      () => "Run a cell first.",
+    );
+
+    const [node] = await provider.getChildren();
+
+    assert.ok(node !== undefined);
+    assert.equal(
+      provider.getTreeItem(node).label,
+      localiseDataProblem(problem),
+    );
+  });
+
+  it("names the adapter whose listing failed, to forgetProfile and to notConnected (14d)", async () => {
+    const gone = adapterReturning({
+      ok: false,
+      reason: "the session is gone",
+      problem: {
+        code: "compute",
+        problem: { code: "session-gone", error: { status: 404, message: "" } },
+      },
+    });
+    const asked: LibraryAdapter[] = [];
+    const { provider, forgottenBy } = makeProvider(gone, (by) => {
+      asked.push(by);
+      return undefined;
+    });
+    await provider.getChildren();
+    assert.deepEqual(forgottenBy, [gone]);
+
+    const unconnected = adapterReturning({
+      ok: false,
+      reason: "no session",
+      problem: { code: "not-connected" },
+    });
+    const second = makeProvider(unconnected, (by) => {
+      asked.push(by);
+      return undefined;
+    });
+    await second.provider.getChildren();
+    assert.deepEqual(asked, [unconnected]);
   });
 });

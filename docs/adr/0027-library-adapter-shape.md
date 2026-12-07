@@ -173,3 +173,19 @@ already drives — depend on whether a session exists. `pythonOnViya.connected`
 tells VS Code which `viewsWelcome` entry to show; `onDidChangeConnection`
 tells `SasLibraryTreeProvider` to re-query `LibraryAdapter` now that the
 session state behind that banner may have changed.
+
+## Amendment — 2026-12-04 (slice 14d): the notebooks' session, and kept detail
+
+The tree now follows the active editor, as the Variables view does
+(decided, Sean, 2026-11-27): while a notebook is in front, the adapter is
+handed the session every notebook on the profile shares (ADR-0035) instead
+of Run File's. It still borrows a session per call and never starts one;
+only which manager it asks changes (`src/data/dataExplorer.ts`,
+`src/data/libraryFollow.ts`).
+
+The tree refreshes when a run in the session it reads ends, so
+`getLibraries` takes an optional `LibraryDetailCache`: a libref's `self`
+detail is read once per session and reused until the Refresh button
+clears it (Finding 14.22 in `docs/phases/phase-14.md`: the `self` reads are
+nearly all of a listing's cost, and its collections carry no `ETag`). The
+per-item detail is still a followed link, never a composed URL.

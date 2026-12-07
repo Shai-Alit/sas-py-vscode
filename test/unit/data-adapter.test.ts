@@ -5,6 +5,7 @@ import assert from "node:assert/strict";
 
 import {
   LibraryAdapter,
+  LibraryDetailCache,
   MAX_DATA_PAGES,
   type ConnectedSession,
   type LibrarySessionSource,
@@ -67,6 +68,7 @@ function adapterWith(
     readonly isBusy?: boolean;
     readonly connected?: boolean;
     readonly session?: ComputeSession;
+    readonly details?: LibraryDetailCache;
   },
 ): AdapterFixture {
   const { client, calls } = recordedDataClient(routes);
@@ -77,7 +79,10 @@ function adapterWith(
       return { client, session: options?.session ?? session() };
     },
   };
-  return { adapter: new LibraryAdapter(sessions, PROFILE_ID), calls };
+  return {
+    adapter: new LibraryAdapter(sessions, PROFILE_ID, options?.details),
+    calls,
+  };
 }
 
 function libraryItem(name: string, readOnly: boolean): LibraryItem {
@@ -443,6 +448,81 @@ describe("data/adapter LibraryAdapter", () => {
       assert.ok(result.ok);
       assert.ok(calls.length > 0);
       assert.ok(calls.every((c) => c.hadSignal));
+    });
+  });
+
+  describe("getLibraries with a LibraryDetailCache (14d)", () => {
+    const ROUTES: readonly RecordedDataRoute[] = [
+      { when: LIBREFS_HREF, reply: dataFixture("librefs-page1.json") },
+      {
+        when: (href) => href.includes("start=10"),
+        reply: dataFixture("librefs-page2.json"),
+      },
+      {
+        when: `${LIBREFS_HREF}/SASHELP`,
+        reply: dataFixture("library-sashelp.json"),
+      },
+      {
+        when: `${LIBREFS_HREF}/WORK`,
+        reply: dataFixture("library-work.json"),
+      },
+    ];
+    const selfReads = (calls: readonly RecordedDataCall[]): string[] =>
+      calls
+        .map((c) => c.href)
+        .filter((href) => href.startsWith(`${LIBREFS_HREF}/`));
+
+    it("follows no self link for a libref this session has already listed", async () => {
+      const details = new LibraryDetailCache();
+      const { adapter, calls } = adapterWith(ROUTES, { details });
+
+      const first = await adapter.getLibraries();
+      const second = await adapter.getLibraries();
+
+      assert.ok(first.ok && second.ok);
+      assert.deepEqual(second.value, first.value);
+      // Two detail reads in all: the first listing's, none in the second.
+      assert.equal(selfReads(calls).length, 2);
+    });
+
+    it("reads only the libref it has not seen, and returns the kept detail for the other", async () => {
+      const details = new LibraryDetailCache();
+      const kept = libraryItem("SASHELP", false);
+      details.keep(SESSION_ID, [kept]);
+      const { adapter, calls } = adapterWith(ROUTES, { details });
+
+      const result = await adapter.getLibraries();
+
+      assert.ok(result.ok);
+      assert.equal(result.value[0], kept);
+      assert.deepEqual(selfReads(calls), [`${LIBREFS_HREF}/WORK`]);
+    });
+
+    it("reads every detail for a listing in another session, or after clear", async () => {
+      const details = new LibraryDetailCache();
+      details.keep("another-session", [
+        libraryItem("SASHELP", true),
+        libraryItem("WORK", false),
+      ]);
+      const other = adapterWith(ROUTES, { details });
+      assert.ok((await other.adapter.getLibraries()).ok);
+      assert.equal(selfReads(other.calls).length, 2);
+
+      details.clear();
+      const cleared = adapterWith(ROUTES, { details });
+      assert.ok((await cleared.adapter.getLibraries()).ok);
+      assert.equal(selfReads(cleared.calls).length, 2);
+    });
+
+    it("keeps only what the latest listing returned, for its own session", () => {
+      const details = new LibraryDetailCache();
+      const work = libraryItem("WORK", false);
+      details.keep(SESSION_ID, [libraryItem("PYD14", false), work]);
+      details.keep(SESSION_ID, [work]);
+
+      assert.equal(details.lookup(SESSION_ID, "PYD14"), undefined);
+      assert.equal(details.lookup(SESSION_ID, "WORK"), work);
+      assert.equal(details.lookup("another-session", "WORK"), undefined);
     });
   });
 

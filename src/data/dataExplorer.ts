@@ -7,8 +7,8 @@
  * phase file's own coordination note), the refresh command, and the events
  * the tree refreshes on.
  *
- * This file is a registrar with no branch in it, mirroring
- * `src/content/contentExplorer.ts`. Building a `LibraryAdapter` is cheap
+ * This file is a registrar, mirroring `src/content/contentExplorer.ts`;
+ * its one decision, which session to read (14d), is `./libraryFollow.ts`'s. Building a `LibraryAdapter` is cheap
  * enough (ADR-0027: it holds nothing but a profile id and a reference to
  * `sessions`) that there is no `DataSession`-equivalent cache the way
  * `ContentSession` caches an HTTP client per endpoint — a fresh adapter is
@@ -56,11 +56,39 @@
  * dialog); the `.catch` here exists for the same narrow, unanticipated-throw
  * reason `openTable`'s own doc comment gives, not because this command
  * expects to reach it in practice.
+ *
+ * ## 14d: the tree follows the active editor, and refreshes after a run
+ *
+ * The tree reads the session of the surface the active editor belongs to
+ * (`./libraryFollow.ts`): a notebook's while one is in front, Run File's
+ * otherwise, and keeps the last one while an editor of neither kind is in
+ * front. Its description names it, as the Variables view's does. Opening a
+ * table, its properties, a CSV export and a drag all use the same adapter,
+ * so they read the session the tree lists.
+ *
+ * When a run that delivered its snapshot ends in the session the tree
+ * reads (`alsoOnRunEnded` says why only those), the tree refreshes if it
+ * is visible; a hidden tree refreshes when it is next shown, as before. A
+ * refresh re-reads the `librefs` collection and each expanded library's
+ * tables, but follows a library's `self` link only for a libref the
+ * session has not listed before ({@link LibraryDetailCache}, one per
+ * session manager; Finding 14.22). The Refresh button forgets that detail
+ * and reads everything. When the notebook it follows closes, the tree
+ * follows the active editor, or Run File's session.
+ *
+ * A session that turns out to be gone is forgotten (`forgetProfile`, 11c)
+ * only when the listing that found it read Run File's: that handle drops
+ * Run File's connection. A notebook's own run finds its dead session and
+ * reports it.
  */
 
 import * as vscode from "vscode";
 
-import { LibraryAdapter, type LibrarySessionSource } from "./adapter";
+import {
+  LibraryAdapter,
+  LibraryDetailCache,
+  type LibrarySessionSource,
+} from "./adapter";
 import { runCsvExport } from "./csvExportCommand";
 import {
   PYTHON_DROP_SELECTOR,
@@ -71,7 +99,16 @@ import type { DataViewerPanelManager } from "./dataViewerPanel";
 import { LibraryTableSource } from "./librarySource";
 import type { TablePropertiesPanelManager } from "./tablePropertiesPanel";
 import { isTable, type DataItem } from "./types";
+import {
+  afterClose,
+  followTo,
+  refreshesAfterRun,
+  sessionOf,
+  type Move,
+} from "./libraryFollow";
 import type { ProfileStore } from "../profile/store";
+import { RUN_FILE_SURFACE } from "../variables/model";
+import { activeSurface, notebookLabel } from "../variables/variablesView";
 
 /** The id of the tree view, matching `package.json`'s `contributes.views`. */
 export const DATA_VIEW_ID = "pythonOnViya.dataExplorer";
@@ -88,6 +125,9 @@ export interface DataExplorerEvents {
    * source that tells this tree its session-dependent view of the world may
    * have just changed. */
   readonly onDidChangeConnection: vscode.Event<void>;
+  /** (14d) Fires the surface whose run has just ended, once its session
+   * is free again (`alsoOnRunEnded`, `src/variables/model.ts`). */
+  readonly onDidEndRun: vscode.Event<string>;
 }
 
 /**
@@ -98,6 +138,9 @@ export function registerDataExplorer(
   context: vscode.ExtensionContext,
   profiles: DataProfileSource,
   sessions: LibrarySessionSource,
+  /** (14d) The session every notebook on a profile shares (ADR-0035),
+   * read while a notebook is the active editor. */
+  notebookSessions: LibrarySessionSource,
   log: vscode.LogOutputChannel,
   events: DataExplorerEvents,
   panels: DataViewerPanelManager,
@@ -108,17 +151,40 @@ export function registerDataExplorer(
    * reason. See `SasLibraryTreeProvider`'s own constructor doc comment. */
   forgetProfile: (profileId: string) => void,
 ): void {
+  let surface = RUN_FILE_SURFACE;
+  const runFileDetails = new LibraryDetailCache();
+  const notebookDetails = new LibraryDetailCache();
+  // The adapters built to read the notebooks' session. A listing's failure
+  // is judged by the adapter that made it, not by what the tree follows
+  // once it returns: the user may have switched editors meanwhile.
+  const readingNotebooks = new WeakSet<LibraryAdapter>();
   const currentAdapter = (): LibraryAdapter | undefined => {
     const profileId = profiles.active()?.profile.id;
-    return profileId === undefined
-      ? undefined
-      : new LibraryAdapter(sessions, profileId);
+    if (profileId === undefined) return undefined;
+    if (sessionOf(surface) === "runFile") {
+      return new LibraryAdapter(sessions, profileId, runFileDetails);
+    }
+    const adapter = new LibraryAdapter(
+      notebookSessions,
+      profileId,
+      notebookDetails,
+    );
+    readingNotebooks.add(adapter);
+    return adapter;
   };
 
   const provider = new SasLibraryTreeProvider(
     currentAdapter,
     log,
-    forgetProfile,
+    (profileId, adapter) => {
+      if (!readingNotebooks.has(adapter)) forgetProfile(profileId);
+    },
+    (adapter) =>
+      readingNotebooks.has(adapter)
+        ? vscode.l10n.t(
+            "This notebook has no SAS Viya session yet. Run a cell to start one, then refresh.",
+          )
+        : undefined,
   );
   const dragAndDrop = new SasLibraryDragAndDropController();
 
@@ -126,6 +192,27 @@ export function registerDataExplorer(
     treeDataProvider: provider,
     dragAndDropController: dragAndDrop,
   });
+
+  const active = (): string | undefined =>
+    activeSurface(
+      vscode.window.activeNotebookEditor,
+      vscode.window.activeTextEditor,
+    );
+  const go = (move: Move | undefined): void => {
+    if (move === undefined) return;
+    surface = move.surface;
+    view.description =
+      sessionOf(surface) === "notebook"
+        ? notebookLabel(surface)
+        : vscode.l10n.t("Run File");
+    // A hidden tree refreshes when it is next shown.
+    if (move.moved && view.visible) provider.refresh();
+  };
+  const follow = (): void => {
+    go(followTo(surface, active()));
+  };
+  view.description = vscode.l10n.t("Run File");
+  follow();
 
   context.subscriptions.push(
     provider,
@@ -142,6 +229,8 @@ export function registerDataExplorer(
       dragAndDrop,
     ),
     vscode.commands.registerCommand("pythonOnViya.refreshDataExplorer", () => {
+      runFileDetails.clear();
+      notebookDetails.clear();
       provider.refresh();
     }),
     vscode.commands.registerCommand(
@@ -240,6 +329,14 @@ export function registerDataExplorer(
     }),
     events.onDidChangeConnection(() => {
       provider.refresh();
+    }),
+    vscode.window.onDidChangeActiveNotebookEditor(follow),
+    vscode.window.onDidChangeActiveTextEditor(follow),
+    vscode.workspace.onDidCloseNotebookDocument((notebook) => {
+      go(afterClose(surface, notebook.uri.toString(), active()));
+    }),
+    events.onDidEndRun((ended) => {
+      if (refreshesAfterRun(surface, ended, view.visible)) provider.refresh();
     }),
   );
 }

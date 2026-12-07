@@ -172,15 +172,17 @@ jobs:
       matrix:
         os: [ubuntu-latest, windows-latest, macos-latest]
         node: ["22.18.0", "24"]
-        # macOS on Node 24 runs on pushes to main only. Hosted macOS runners
-        # reach this account about one at a time, so on a pull request each macOS
-        # leg queued 10-20 minutes and three were cancelled before they got a
-        # runner (2026-12-01). The 22.18.0 floor leg stays on every PR, since
-        # it is the one most likely to break; 24's forward check moves to main.
-        # The expression matches no leg outside a pull request.
+        # macOS runs on pushes to main only, both legs. Hosted macOS runners
+        # reach this account about one at a time, so on a pull request a macOS
+        # leg queued 10-20 minutes and some were cancelled before they got a
+        # runner (2026-12-01). Dropping only Node 24 then was not enough: on
+        # 2026-12-07 the 22.18.0 leg still held PRs for many minutes after
+        # every other job had finished, though it runs in 2-3 minutes once it
+        # gets a runner. A macOS-only break now shows up on main, one merge
+        # later. The expression matches no leg outside a pull request, and an
+        # exclude naming only `os` drops that OS on every Node version.
         exclude:
           - os: ${{ github.event_name == 'pull_request' && 'macos-latest' || 'none' }}
-            node: "24"
     steps:
       - uses: actions/checkout@v7
 

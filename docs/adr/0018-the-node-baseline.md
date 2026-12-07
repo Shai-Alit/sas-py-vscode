@@ -1,6 +1,6 @@
 # ADR-0018 — The Node baseline is derived from `engines.vscode`, not chosen
 
-- **Status:** Accepted
+- **Status:** Accepted; amended 2026-12-01 and 2026-12-07 (below)
 - **Date:** 2026-08-18
 - **Decides:** what `engines.node` claims, what the `test` matrix legs are, what
   `esbuild.mjs` targets, and what `.nvmrc` is for now that it is no longer the
@@ -171,6 +171,13 @@ evidence for it is that they never have.
 > stays on every PR. The forward leg's macOS check moves to main, where a
 > break is still caught, one merge later. See
 > [docs/dev/ci.md](../dev/ci.md#test).
+
+> **Amended 2026-12-07.** Pull requests now run four legs: macOS is left out
+> of them entirely, by the same `exclude` naming only the OS. The floor leg,
+> macOS on 22.18.0, still held pull requests for many minutes waiting for a
+> runner after every other job had finished, though it runs in 2 to 3
+> minutes once it has one (Sean's call). Both macOS legs run on pushes to
+> `main`, so a macOS-only break, floor included, is caught one merge later.
 
 `docs/dev/ci.md`, `docs/dev/building.md`, the `0d-i-a` and `0d-ii-a` entries in
 `PRODUCTION_PLAN.md` §3 and the Phase 0 and Phase 1 supply-chain and transport

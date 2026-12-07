@@ -57,7 +57,7 @@ and [ADR-0020](0020-run-target-defaults-to-local.md) are the first example of th
 | [0015](0015-the-execution-backend-seam.md) | The execution backend seam takes opaque bytes and returns a streaming handle | Accepted — amended 2026-10-01 by ADR-0046: `ExecuteOptions` gains `displayResults`; amended 2026-10-01 by ADR-0048: `ExecuteOptions` gains `dataFrameGrid`, and `RichOutput` a grid arm; amended 2026-12-02 by ADR-0050: `ExecutionBackend` gains `inspect` |
 | [0016](0016-api-contracts-are-checked-yaml.md) | API contracts are hand-written YAML, not shipped, and checked against the code in both directions | Accepted |
 | [0017](0017-the-log-stream-is-a-self-driving-pump.md) | The log stream is a self-driving pump, driven by the log's own long poll | Accepted |
-| [0018](0018-the-node-baseline.md) | The Node baseline is derived from `engines.vscode`, not chosen | Accepted |
+| [0018](0018-the-node-baseline.md) | The Node baseline is derived from `engines.vscode`, not chosen | Accepted — amended 2026-12-01: macOS on Node 24 leaves pull requests; amended 2026-12-07: both macOS legs leave pull requests and run on pushes to `main` |
 | [0019](0019-rich-output-is-captured-by-diffing-the-working-directory.md) | Rich output is captured by diffing the session's working directory | Accepted — amended 2026-09-24 by ADR-0038: the ODS body file is captured by name, apart from the diff; amended 2026-10-01 by ADR-0048: the whitelist admits `pyviya_<id>_grid.json` |
 | [0020](0020-run-target-defaults-to-local.md) | The run target defaults to Local, not Viya | Accepted |
 | [0021](0021-result-panel-webview.md) | The result panel: a singleton CSP-locked `WebviewPanel`, a buffered message protocol, and a ported DOM layer | Accepted |

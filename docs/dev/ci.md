@@ -134,21 +134,23 @@ it replaced a leg written as a bare `22` to match `.nvmrc`, which stopped being
 informative once the floor itself moved onto 22.x. See
 [ADR-0018](../adr/0018-the-node-baseline.md).
 
-Pull requests run five of the six legs. Every leg runs on pushes to main.
+Pull requests run four of the six legs, Ubuntu and Windows on both Node
+versions. Every leg runs on pushes to main.
 Downloading VS Code six times is not free, but this project has already been
 bitten twice by platform-specific problems (a `node_modules` tree with the
 wrong esbuild binary, and path handling in test discovery), and finding those
-after merge costs more than the runner minutes. So every platform still runs
-on every pull request.
+after merge costs more than the runner minutes.
 
-The leg left out of pull requests is macOS on Node 24 (a matrix `exclude`
-keyed on `github.event_name`). In practice hosted macOS runners reach this
-account about one at a time. On 2026-12-01 every macOS leg on a pull request
-queued 10 to 20 minutes, and three were cancelled before they ever got a
-runner. The macOS
-Node 22.18.0 floor leg is the one most likely to break, so it stays on every
-pull request. A forward break that only Node 24 on macOS shows up is the
-least likely case, and it now surfaces on main's push run instead.
+macOS is the exception: both its legs are left out of pull requests (a matrix
+`exclude` keyed on `github.event_name`) and run on pushes to main. In
+practice hosted macOS runners reach this account about one at a time. On
+2026-12-01 every macOS leg on a pull request queued 10 to 20 minutes, and
+three were cancelled before they ever got a runner, so macOS on Node 24 was
+dropped from pull requests first. That was not enough: on 2026-12-07 the
+remaining 22.18.0 leg still held pull requests for many minutes after every
+other job had finished, though it runs in 2 to 3 minutes once it has a
+runner. A macOS-only break now surfaces on main's push run, one merge
+later.
 
 On Linux the integration tier runs under `xvfb-run -a`, because VS Code needs a
 display and the Ubuntu runner has none. Windows and macOS runners have a real

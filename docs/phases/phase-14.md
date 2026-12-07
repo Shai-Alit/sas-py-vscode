@@ -199,7 +199,9 @@ scrubbed from what is recorded here.
   `513078b`, merged 2026-12-04).
 - ☑ 14d — the SAS Libraries tree refreshed by every run, following the
   active editor's session (decided), and the CAS tree with it; probes P6
-  and P16 done (Findings 14.10, 14.22); manual items 14.29–14.31 pass.
+  and P16 done (Findings 14.10, 14.22); manual items 14.29–14.31 pass;
+  [PR #263](https://github.com/Shai-Alit/sas-py-vscode/pull/263), squash
+  `cb4ba09`, merged 2026-12-07.
 - ☐ 14e — Sean's concurrency decision, then its ADR.
 
 **Added 2026-11-27, same session (Sean):** both views refresh themselves
@@ -867,6 +869,11 @@ were real, and every one but the last nit is folded in:
 After the fixes: `npm run verify` green (2,487 unit; coverage
 96.96/96.41/96.44/96.96); integration tier green (743 passing). Manual
 items 14.29–14.31 pass (Sean, 2026-12-07).
+
+**Merged 2026-12-07** as [PR #263](https://github.com/Shai-Alit/sas-py-vscode/pull/263) (squash `cb4ba09`). Codex
+raised nothing. The Claude reviewer raised one blocking finding: no
+`CHANGELOG.md` entry under `[Unreleased]`, which `RUNBOOK.md` §F requires
+of every PR. Real; added under **Changed** before merge.
 
 ---
 

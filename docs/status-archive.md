@@ -3362,3 +3362,69 @@ is the Phase 13→14 between-phase housekeeping (`HOUSEKEEPING.md`).
 The Phase 13 row of `STATUS.md`'s phase index, as it stood before the same checkpoint trimmed it:
 
 > **in progress** (v0.1.4 and v0.1.5 shipped 2026-09-30) — 13n (output lost after a `SAS.submit()` graph, [ADR-0043](adr/0043-every-run-turns-sas-notes-off.md)) merged 2026-09-30 ([PR #230](https://github.com/Shai-Alit/sas-py-vscode/pull/230), squash `4622508`) and released in v0.1.5; 13l (the MCP server) merged 2026-09-30 ([PR #233](https://github.com/Shai-Alit/sas-py-vscode/pull/233), squash `5acb03a`) and was removed before any release ([ADR-0044](adr/0044-the-mcp-server-for-claude-code-is-removed.md), [PR #234](https://github.com/Shai-Alit/sas-py-vscode/pull/234)), dropping 13j/13m; 13a (SAS Content upload/download) merged 2026-10-01 ([PR #235](https://github.com/Shai-Alit/sas-py-vscode/pull/235), squash `ace92ea`); 13b (SAS Content copy/paste, [ADR-0045](adr/0045-content-copy-paste.md)) merged 2026-10-01 ([PR #236](https://github.com/Shai-Alit/sas-py-vscode/pull/236), squash `c5c2512`); 13e (F10 decided, [ADR-0046](adr/0046-notebook-cells-display-their-result.md)) 2026-10-01; 13f (notebook cells display their result) merged 2026-10-01 ([PR #238](https://github.com/Shai-Alit/sas-py-vscode/pull/238), squash `e42decb`); 13o/13p (the SAS Server view) added 2026-09-30; 13o (scoping, Findings 13.20–13.26) done 2026-10-01; 13p-i (the SAS Server view, read-only, with open and save, [ADR-0047](adr/0047-sas-server-view-composes-file-paths.md)) merged 2026-10-01 ([PR #239](https://github.com/Shai-Alit/sas-py-vscode/pull/239), squash `902f455`); 13p-ii (changing files) merged 2026-10-01 ([PR #240](https://github.com/Shai-Alit/sas-py-vscode/pull/240), squash `453cb84`); 13g (a sortable DataFrame grid, [ADR-0048](adr/0048-a-trailing-dataframe-is-a-sortable-grid.md)) merged 2026-10-01 ([PR #241](https://github.com/Shai-Alit/sas-py-vscode/pull/241), squash `a8a6365`); 13h (the F1 spike, Findings 13.36–13.41) merged 2026-10-01 ([PR #242](https://github.com/Shai-Alit/sas-py-vscode/pull/242), squash `13a77ab`), recommending a native-SQL snippet over F1's interception; 13i and F1 moved to Phase 14 the same day, no longer gating v1.0; 13c (the Commands view) merged 2026-10-02 ([PR #243](https://github.com/Shai-Alit/sas-py-vscode/pull/243), squash `743b126`); 13d (the snippet library) merged 2026-10-02 ([PR #244](https://github.com/Shai-Alit/sas-py-vscode/pull/244), squash `3e1a8b2`); 13k (polish) merged 2026-10-02 ([PR #245](https://github.com/Shai-Alit/sas-py-vscode/pull/245), squash `1e92dbd`); every punch-list slice now merged, decided, dropped or moved, with Phase 13→14 housekeeping next; **gates v1.0 from 2026-09-24** (`PRODUCTION_PLAN.md` §8). Retitled from "Second execution backend" when the backlog sweep added 13a–13k (SAS Content upload/download and copy, F6, F11, F10, F8, F1, an MCP execution tool, polish); 13l/13m (the MCP server, built and parked on `feat/12o-mcp-server`, and its read-only tools) moved in from Phase 12 on 2026-09-29. The second-execution-backend section stays, ungated.
+
+---
+
+**Phase 14 (Workspace insight and concurrency), 14a–14e, 2026-11-27 through 2026-12-07.** Moved here verbatim from `STATUS.md` at the Phase 14 between-phase housekeeping checkpoint, 2026-12-07 (links rebased to this folder).
+
+**Phase 14 (Workspace insight and concurrency) opened 2026-11-27 — Sean's
+call, from a user request — and is complete as of 2026-12-07; its
+housekeeping checkpoint is next.** Read
+[`docs/phases/phase-14.md`](phases/phase-14.md). 14a (scoping and
+probes, Findings 14.1–14.10) merged as
+[PR #256](https://github.com/Shai-Alit/sas-py-vscode/pull/256) (squash
+`4d2ed76`). **14b (quiet Pylance's "stub only" warning) merged 2026-12-01 as
+[PR #258](https://github.com/Shai-Alit/sas-py-vscode/pull/258)** (squash
+`59788f3`); manual items 14.1–14.5 pass. The same day, the dev-tooling bump
+([PR #257](https://github.com/Shai-Alit/sas-py-vscode/pull/257), squash
+`ca91519`) cleared the 30 dev-tree advisories main had built up. Requirement (Sean): the Variables view and the
+SAS Libraries tree refresh themselves when a user runs code. **14c (the
+Variables view) merged 2026-12-02 as
+[PR #260](https://github.com/Shai-Alit/sas-py-vscode/pull/260)** (squash
+`ef21af6`), snapshot through a byte-capped macro variable (Findings
+14.11–14.13); manual items 14.6–14.12 pass.
+
+**14c-ii, a Spyder-style Variables table, merged 2026-12-03 as
+[PR #261](https://github.com/Shai-Alit/sas-py-vscode/pull/261)** (squash
+`8a8cbf5`); manual items 14.13–14.20 pass. A sortable webview grid
+replaces 14c's tree, and a double-click opens a variable: a container in an
+editor tab you can drill into, a DataFrame, Series or array in the data
+viewer, paged from pandas. Each open is a small inspect job in the
+session that ran the code ([ADR-0050](adr/0050-variables-open-through-an-inspect-job.md),
+amending ADR-0015; Findings 14.14–14.15). See `phase-14.md`'s Runbook
+entry "14c-ii — the Variables table".
+
+**14c-iii, opening a variable made fast, merged 2026-12-04 as
+[PR #262](https://github.com/Shai-Alit/sas-py-vscode/pull/262)** (squash
+`513078b`); manual items 14.21–14.28 pass. An inspection's request and
+answer now travel as macro variables, and the job's end is a long poll on its
+state, so it costs about a second rather than three. Small values ride
+back with each run, and every answer is kept until the next run in that
+session. The
+sidebar gains a name filter, hide options and a right-click menu (Copy
+Name, Copy Value, Show Column Summary) ([ADR-0050](adr/0050-variables-open-through-an-inspect-job.md)
+amended; Findings 14.16–14.21). See `phase-14.md`'s Runbook entry
+"14c-iii — opening a variable made fast".
+
+**14d, the libraries trees refreshed by every run, merged 2026-12-07 as
+[PR #263](https://github.com/Shai-Alit/sas-py-vscode/pull/263)** (squash
+`cb4ba09`); manual items 14.29–14.31 pass. When a run ends, SAS Libraries
+re-reads the session that ran it through its own REST relations (Sean
+chose this over Plan item 4's fixed `dictionary` step), reusing each
+library's detail it has already read, so a refresh costs about the
+`librefs` collection plus each expanded library (Finding 14.22). The tree
+follows the active editor's session, Run File's or the notebooks', and the
+CAS tree refreshes on the same event. ADR-0027 amended. See
+`phase-14.md`'s Runbook entry "14d".
+
+**14e, the concurrency decision, was decided 2026-12-07 (Sean): no
+change.** None of background runs through Job Execution, a utility
+session, or SAS/CONNECT helpers (blocked here — Finding 14.6) is built;
+14c and 14d already give what the phase was opened for. ADR-0012 stands,
+so no ADR. See `phase-14.md`'s Runbook entry "14e decided". **Next: the
+Phase 14 housekeeping checkpoint (`HOUSEKEEPING.md`).** F1 is not part of
+Phase 14.
+
+The Phase 14 row of `STATUS.md`'s phase index, as it stood before the same checkpoint trimmed it:
+
+> ✅ **done — every slice merged or decided, 2026-11-27–12-07 (opened by Sean from a user request).** 14a scoping and probes written (Findings 14.1–14.10); 14b (Pylance severity override) merged 2026-12-01 ([PR #258](https://github.com/Shai-Alit/sas-py-vscode/pull/258), squash `59788f3`); 14c (Variables view) merged 2026-12-02 ([PR #260](https://github.com/Shai-Alit/sas-py-vscode/pull/260), squash `ef21af6`); 14c-ii (Spyder-style Variables table, ADR-0050, Findings 14.14–14.15) merged 2026-12-03 ([PR #261](https://github.com/Shai-Alit/sas-py-vscode/pull/261), squash `8a8cbf5`); 14c-iii (opening a variable made fast, ADR-0050 amended, Findings 14.16–14.21) merged 2026-12-04 ([PR #262](https://github.com/Shai-Alit/sas-py-vscode/pull/262), squash `513078b`); 14d (libraries trees refreshed after every run, ADR-0027 amended, Finding 14.22) merged 2026-12-07 ([PR #263](https://github.com/Shai-Alit/sas-py-vscode/pull/263), squash `cb4ba09`); 14e (concurrency) decided 2026-12-07: no change, ADR-0012 stands. Housekeeping next.

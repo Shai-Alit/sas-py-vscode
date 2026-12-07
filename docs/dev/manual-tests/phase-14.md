@@ -268,7 +268,7 @@ See `docs/phases/phase-14.md`'s 14c-ii entries,
 
 ### Items
 
-- x ] **14.13** **The sidebar is a table.** **Expect:** the Variables view
+- [x] **14.13** **The sidebar is a table.** **Expect:** the Variables view
       shows Name, Type, Size and Value columns. Clicking a heading sorts by
       it, and clicking again reverses it. Sorting by Size puts `cube`
       before `big`. Hovering `settings` shows its full type and

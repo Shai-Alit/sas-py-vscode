@@ -97,7 +97,16 @@
     "every parent (mocha, c8's test-exclude, @vscode/vsce, @vscode/l10n-dev)",
     "declares glob ^13 or ^10 and minimatch ^10 or ^9. The child-override route",
     "would mean overriding a major outside its declared range under the test and",
-    "packaging tools, the same risk the braces entry above weighed and declined."
+    "packaging tools, the same risk the braces entry above weighed and declined.",
+    "",
+    "On 2026-12-07 the Phase 14 housekeeping checkpoint found check-audit failing",
+    "on main with two new dev-tree advisories. GHSA-3924-R96C-GP9W (minimatch",
+    "11.0.6-11.0.9, low) reached the tree through eslint and typescript-eslint,",
+    "whose ^11.0.5 and ^11.0.1 ranges admit the fixed 11.0.10, so the three",
+    "lockfile entries were moved to 11.0.10: no override and no entry here.",
+    "GHSA-C6WH-W8C3-CV3G (glob <= 14.0.5, moderate) is fixed only in 14.0.6,",
+    "outside every parent's range, the same as the two glob entries already",
+    "carried, so it is added below with the same expiry."
   ],
   "allowed": [
     {
@@ -118,6 +127,11 @@
     {
       "id": "GHSA-C859-JR93-M5J4",
       "why": "minimatch 7.4.0-11.0.7: minimatch.escape() output can match more or less than the literal input. Nothing in this repository calls escape(), and the dev-only tools that pull minimatch in match the repository's own patterns. Fixed in 11.0.8+, outside the parents' ^9 and ^10 ranges.",
+      "expires": "2027-03-01"
+    },
+    {
+      "id": "GHSA-C6WH-W8C3-CV3G",
+      "why": "glob <= 14.0.5: an absolute `ignore` pattern is silently skipped when the `root` or `cwd` path contains braces. Same dev-only parents as GHSA-3G3M-2FJR-6PW4 (mocha, c8's test-exclude, @vscode/vsce, @vscode/l10n-dev). They walk this repository's own files with its own patterns, and a skipped ignore could only make a tool include more of the repository's own files; it guards nothing. Fixed only in 14.0.6+, outside the parents' ^10 and ^13 ranges. Re-check when mocha or @vscode/vsce moves to glob 14.",
       "expires": "2027-03-01"
     }
   ]

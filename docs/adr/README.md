@@ -66,7 +66,7 @@ and [ADR-0020](0020-run-target-defaults-to-local.md) are the first example of th
 | [0024](0024-notebooks-are-ipynb-native.md) | Notebooks are ipynb-native, not a bespoke format | Accepted |
 | [0025](0025-shared-wire-layer.md) | Hypermedia link and error-envelope helpers move to a shared `src/wire/` layer | Accepted |
 | [0026](0026-content-adapter-shape.md) | The SAS Content adapter is one concrete class — no factory, no `ContentModel`, no `sortBy` | Accepted |
-| [0027](0027-library-adapter-shape.md) | `LibraryAdapter` is one concrete class, session-scoped through `ComputeSessionManager`, not a self-owned connection | Accepted |
+| [0027](0027-library-adapter-shape.md) | `LibraryAdapter` is one concrete class, session-scoped through `ComputeSessionManager`, not a self-owned connection | Accepted — amended 2026-09-09: no lazy connect, an explicit not-connected state; amended 2026-12-04 (slice 14d): the tree follows the active editor's session, the notebooks' included, and keeps each library's detail between refreshes |
 | [0028](0028-data-viewer-is-react-and-ag-grid.md) | The data viewer webview is React + ag-grid-community, not a hand-rolled grid; the dependency stays dev-only | Accepted |
 | [0029](0029-sort-view-lifecycle.md) | A server-side sort view is created once per (sort, filter) state and reused across pagination, not recreated per page | Accepted |
 | [0030](0030-delete-recycles-content-items.md) | "Delete" recycles a recyclable SAS Content item with no prompt; only an unrecyclable one is permanently deleted behind a modal | Accepted |
@@ -89,4 +89,4 @@ and [ADR-0020](0020-run-target-defaults-to-local.md) are the first example of th
 | [0047](0047-sas-server-view-composes-file-paths.md) | The SAS Server view composes a session's files URL from a server path, for its root and for an open file; it borrows the run session and sends the real `ETag` | Accepted |
 | [0048](0048-a-trailing-dataframe-is-a-sortable-grid.md) | A notebook cell shows a trailing DataFrame as a sortable grid, from a payload the cell runner writes; the cell output carries the grid and pandas' HTML | Accepted |
 | [0049](0049-account-label-names-the-deployment.md) | An account's label names the deployment as well as the person, and a session from a silent lookup is checked against the endpoint before its token is used | Accepted |
-| [0050](0050-variables-open-through-an-inspect-job.md) | A variable opens through a small inspect job in its own session, and the Variables view is a webview table | Accepted |
+| [0050](0050-variables-open-through-an-inspect-job.md) | A variable opens through a small inspect job in its own session, and the Variables view is a webview table | Accepted — amended 2026-12-03 (slice 14c-iii): an inspection's request and answer travel as macro variables, small values ride back with each run, and answers are cached until the next run |

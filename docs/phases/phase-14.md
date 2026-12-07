@@ -142,6 +142,9 @@ nothing in the run path tells it a run ended.
    amending ADR-0012, and only then are 14f (B) and 14g (A) scoped into
    slices.
 
+   **Decided 2026-12-07 (Sean): none of them.** See the Runbook entry
+   "14e decided — no concurrency change".
+
    Lessons from GEARS that apply whichever is chosen: one writer for shared
    state (here, the extension, never two sessions racing on one file); a
    limit on every wait; no automatic retry of anything that costs money or
@@ -202,7 +205,8 @@ scrubbed from what is recorded here.
   and P16 done (Findings 14.10, 14.22); manual items 14.29–14.31 pass;
   [PR #263](https://github.com/Shai-Alit/sas-py-vscode/pull/263), squash
   `cb4ba09`, merged 2026-12-07.
-- ☐ 14e — Sean's concurrency decision, then its ADR.
+- ☑ 14e — decided 2026-12-07 (Sean): none of A, B or C. ADR-0012 stands
+  unchanged, so no ADR is written. See the Runbook entry "14e decided".
 
 **Added 2026-11-27, same session (Sean):** both views refresh themselves
 when a user runs code — the requirement at the top of the Plan, and slice
@@ -874,6 +878,19 @@ items 14.29–14.31 pass (Sean, 2026-12-07).
 raised nothing. The Claude reviewer raised one blocking finding: no
 `CHANGELOG.md` entry under `[Unreleased]`, which `RUNBOOK.md` §F requires
 of every PR. Real; added under **Changed** before merge.
+
+### 14e decided — no concurrency change, 2026-12-07
+
+Sean's decision: none of Plan item 5's options is built. 14c and 14d
+already deliver what the phase was opened for, the views refreshing
+themselves after every run, without any concurrency; option A had shrunk
+to browsing pre-assigned libraries during a long run, and neither B nor C
+is wanted now. ADR-0012 (as amended by ADR-0035) stands unchanged, so no
+ADR is written and 14f/14g are never scoped. What earlier slices deferred
+to 14e stays as built: opening or expanding a variable during a run is
+refused, not queued. Findings 14.1–14.6 stay on record should the
+question come back. **Phase 14 is complete**; its housekeeping
+checkpoint (`HOUSEKEEPING.md`) is next.
 
 ---
 

@@ -22,6 +22,16 @@ called out under **Changed** with a migration note.
 
 ### Changed
 
+- **The SAS Libraries and CAS trees refresh themselves after a run.** A
+  libref or `WORK` table your code creates, or a global CAS table it
+  promotes, now shows up in the tree when Run File, Run Selection or a
+  notebook cell finishes, and one it drops goes away, without pressing
+  Refresh. A run you cancel does not refresh them. The SAS Libraries tree also follows the editor
+  you are in: a Python file shows Run File's session, and a notebook shows
+  its own, so a notebook's `WORK` tables now appear too. See
+  [Which session it shows](docs/browsing-sas-libraries.md#which-session-it-shows)
+  and [Browsing CAS](docs/browsing-cas.md#refreshing).
+
 - **No more yellow squiggle on a Viya-only import.** When Python on Viya
   writes its generated Pylance stubs, it now also sets
   `python.analysis.diagnosticSeverityOverrides.reportMissingModuleSource`

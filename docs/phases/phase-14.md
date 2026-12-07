@@ -892,6 +892,11 @@ refused, not queued. Findings 14.1–14.6 stay on record should the
 question come back. **Phase 14 is complete**; its housekeeping
 checkpoint (`HOUSEKEEPING.md`) is next.
 
+**Released** 2026-12-07 as `v0.1.8`, from release PR
+[#266](https://github.com/Shai-Alit/sas-py-vscode/pull/266), squash
+`3177275`: VS Marketplace, Open VSX and the
+[GitHub Release](https://github.com/Shai-Alit/sas-py-vscode/releases/tag/v0.1.8).
+
 ---
 
 ## Probe findings

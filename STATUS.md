@@ -249,6 +249,13 @@ per this file's own archival rule.
 **There is no next phase.** As after Phase 13, nothing is planned: a new
 phase starts only if Sean adds features (`PRODUCTION_PLAN.md` §8).
 
+**`v0.1.8` shipped 2026-12-07, Phase 14's release.** `release.yml`
+published it to the VS Marketplace and Open VSX and created the
+[GitHub Release](https://github.com/Shai-Alit/sas-py-vscode/releases/tag/v0.1.8),
+from release PR [#266](https://github.com/Shai-Alit/sas-py-vscode/pull/266)
+(squash `3177275`). The post-publish manual pass (D7) is Sean's to run. A
+patch release follows only if a fix is needed.
+
 ## Phase 5→6 housekeeping — done 2026-09-09
 
 Full write-up in `docs/status-archive.md`; the outcomes:

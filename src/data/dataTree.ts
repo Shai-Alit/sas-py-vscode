@@ -105,11 +105,23 @@ export class SasLibraryTreeProvider
    *   signed in and believes itself connected. The only way out, before this
    *   fix, was **Disconnect** — a full sign-out-shaped action — even though
    *   nothing about the profile or the sign-in was actually wrong.
+   *   (14d) It is also given the adapter whose listing failed, so a caller
+   *   can tell which session that listing read, whatever has changed since.
+   * @param notConnected (14d) What a `not-connected` listing by `adapter`
+   *   says instead of the usual sentence, or `undefined` to keep it. The
+   *   tree reads a notebook's session while one is in front, and that
+   *   session starts with the notebook's first run, not with **Connect**.
    */
   constructor(
     private readonly currentAdapter: () => LibraryAdapter | undefined,
     private readonly log: vscode.LogOutputChannel,
-    private readonly forgetProfile: (profileId: string) => void,
+    private readonly forgetProfile: (
+      profileId: string,
+      adapter: LibraryAdapter,
+    ) => void,
+    private readonly notConnected: (
+      adapter: LibraryAdapter,
+    ) => string | undefined = () => undefined,
   ) {}
 
   /** Re-reads the whole tree. Called on refresh, profile change, connect,
@@ -186,12 +198,16 @@ export class SasLibraryTreeProvider
         result.problem.code === "compute" &&
         result.problem.problem.code === "session-gone"
       ) {
-        this.forgetProfile(adapter.profileId);
+        this.forgetProfile(adapter.profileId, adapter);
       }
+      const instead =
+        result.problem.code === "not-connected"
+          ? this.notConnected(adapter)
+          : undefined;
       return [
         {
           kind: "connectionProblem",
-          message: localiseDataProblem(result.problem),
+          message: instead ?? localiseDataProblem(result.problem),
           retryCommand: REFRESH_COMMAND,
         },
       ];

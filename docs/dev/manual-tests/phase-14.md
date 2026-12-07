@@ -436,3 +436,48 @@ fast", ADR-0050's 2026-12-03 amendment, and
       run sent the new frame back, so it opens at once). Scroll past row
       200: values run on from 1200, never back to 200 or below. `box`'s
       tab shows a **Refresh** button; click it: `'new'`.
+
+## 14d — the libraries trees refreshed by every run
+
+See `docs/phases/phase-14.md`'s entry "14d — the libraries trees refreshed
+by every run" and [Browsing SAS libraries](../../browsing-sas-libraries.md#which-session-it-shows).
+
+### One-time setup
+
+1. Build a `.vsix` from this branch, install it and **Reload Window**, as
+   for 14c.
+2. **File → Open Folder** on
+   `docs/dev/manual-tests/fixtures/phase-14/14d`, and connect. Open no
+   notebook yet: 14.30 needs the notebooks' session not yet started.
+3. Open the **SAS Libraries** and **CAS** views and keep both visible.
+4. Keep **View → Output → Python on Viya** open. Nothing below should add
+   a warning to it.
+
+### Items
+
+- [x] **14.29** **A run's libref and table appear when it ends.** Open
+      `libs_demo.py`. Expand `WORK` in SAS Libraries; the view's title
+      reads *Run File*. Run **Python on Viya: Run File**.
+      **Expect:** about a second after the run ends, without pressing
+      Refresh, the tree lists `P14D`, and `WORK` lists `FROM_RUN_FILE`
+      (still expanded). Click `FROM_RUN_FILE`: the data viewer shows 3
+      rows. Run `libs_clear.py`: `P14D` and `FROM_RUN_FILE` disappear the
+      same way.
+
+- [x] **14.30** **The tree follows the active editor's session.** Open
+      `libs_notebook.ipynb` and pick the **Python on Viya** kernel.
+      **Expect:** the view's title reads *libs_notebook.ipynb*, and the tree
+      shows *This notebook has no SAS Viya session yet. Run a cell to start
+      one, then refresh.* Run the cell: when it ends the tree lists the
+      notebook session's libraries, and `WORK` lists `FROM_NOTEBOOK`. Click
+      it: the data viewer shows 2 rows. Switch to `libs_demo.py`: the title
+      reads *Run File* and `WORK` does not list `FROM_NOTEBOOK`. Run
+      **Run File** while the tree shows Run File's session: `WORK` lists
+      `FROM_RUN_FILE`. Switch back to the notebook: `WORK` lists
+      `FROM_NOTEBOOK` and not `FROM_RUN_FILE`. Run `libs_clear.py` to
+      finish.
+
+- [x] **14.31** **The CAS tree refreshes after a run.** In the CAS view,
+      expand the server and `CASUSER`. Run `cas_demo.py`.
+      **Expect:** when the run ends, without pressing Refresh, `CASUSER`
+      lists `P14D_CAS`. Run `cas_clear.py`: it disappears the same way.

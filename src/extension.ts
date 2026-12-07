@@ -29,6 +29,7 @@ import { registerProfileCommands } from "./profile/commands";
 import { ProfileStore } from "./profile/store";
 import { createBackendCache } from "./run/backendCache";
 import { registerRunCommands } from "./run/commands";
+import { alsoOnRunEnded } from "./variables/model";
 import { registerVariablesView } from "./variables/variablesView";
 import { createEnvironmentStatusBarItem } from "./run/environmentStatusBar";
 import { EnvironmentStore } from "./run/environmentStore";
@@ -147,6 +148,14 @@ export function activate(context: vscode.ExtensionContext): void {
   const variables = registerVariablesView(context, {
     dataViewerPanels,
     log: output,
+  });
+  // 14d: the SAS Libraries and CAS trees refresh when a run ends. The run
+  // paths report to `runs`, which tells the Variables view first and then
+  // fires `runEnds` with the run's surface.
+  const runEnds = new vscode.EventEmitter<string>();
+  context.subscriptions.push(runEnds);
+  const runs = alsoOnRunEnded(variables, (surface) => {
+    runEnds.fire(surface);
   });
   let viewedProfile = profiles.activeName();
   context.subscriptions.push(
@@ -317,7 +326,7 @@ export function activate(context: vscode.ExtensionContext): void {
     // `onDidSignOut` fires only on the deliberate path (palette / Accounts
     // menu), not on `onDidChangeSessions`'s diff, which also drops a profile a
     // slow renewal missed for one poll.
-    { onDidSignOut: auth.onDidSignOut, backendCache, variables },
+    { onDidSignOut: auth.onDidSignOut, backendCache, variables: runs },
   );
 
   // Phase 6a-ii: the read-only SAS Content tree in its own activity-bar view.
@@ -361,6 +370,7 @@ export function activate(context: vscode.ExtensionContext): void {
     {
       onDidChangeSessions: auth.onDidChangeSessions,
       onDidSignOut: auth.onDidSignOut,
+      onDidEndRun: runEnds.event,
     },
     dataViewerPanels,
     tablePropertiesPanels,
@@ -403,16 +413,20 @@ export function activate(context: vscode.ExtensionContext): void {
   // `sessions` itself — read through per call, never held — and refreshes on
   // `onDidChangeConnection`, which `registerComputeCommands` above fires
   // whenever connect, disconnect or a run's own `forgetProfile` changes what
-  // the active profile's session is.
+  // the active profile's session is. 14d: it reads `notebookSessions`
+  // instead while a notebook is the active editor, and refreshes when a run
+  // in the session it reads ends (`runEnds`).
   registerDataExplorer(
     context,
     profiles,
     sessions,
+    notebookSessions,
     output,
     {
       onDidChangeSessions: auth.onDidChangeSessions,
       onDidSignOut: auth.onDidSignOut,
       onDidChangeConnection,
+      onDidEndRun: runEnds.event,
     },
     dataViewerPanels,
     tablePropertiesPanels,
@@ -445,7 +459,7 @@ export function activate(context: vscode.ExtensionContext): void {
     context,
     output,
     notebookBackendCache,
-    variables,
+    runs,
   );
 
   // Phase 11a: the interactive window, built on 9a's own `NOTEBOOK_TYPE` and

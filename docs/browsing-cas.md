@@ -87,10 +87,16 @@ size and refuses to start if it will not fit.
 
 ## Refreshing
 
-The view does not poll. Use **Python on Viya: Refresh CAS**, or the refresh
-button on the view's title bar, after something changes in CAS and you want the
-tree to catch up. It also refreshes on sign-in, sign-out, and switching
-connection profile.
+The view refreshes itself when a run finishes, one you did not cancel, so
+a global table your Python code promoted or dropped shows without your doing
+anything. A table loaded into your own CAS session and not promoted is not
+listed here at all. While the
+view is hidden it waits, and refreshes when you show it. It also refreshes on
+sign-in, sign-out, and switching connection profile.
+
+It does not poll, so a change made by something else shows when you refresh:
+use **Python on Viya: Refresh CAS**, or the refresh button on the view's title
+bar.
 
 ## Connecting to CAS from your own Python code
 

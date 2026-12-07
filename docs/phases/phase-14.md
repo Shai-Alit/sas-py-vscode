@@ -94,6 +94,10 @@ nothing in the run path tells it a run ended.
    moment the run ended. The tree updates from it, re-reading only what
    changed. Needs a "run settled" event from the run path, which does not
    exist yet — both views consume it.
+   - **Amended 2026-12-04 (Sean):** no fixed step. When a run ends, the
+     tree re-reads through its own REST relations, reusing each library's
+     detail it has already read (Finding 14.22), and the CAS tree refreshes
+     on the same event. See the Runbook entry "14d".
    - **Which session the tree shows: the active editor's (decided, Sean,
      2026-11-27).** Today it reads only Run File's session
      (`src/extension.ts` passes `sessions`, not `notebookSessions`), so a
@@ -193,8 +197,9 @@ scrubbed from what is recorded here.
   items 14.21–14.28 pass;
   [PR #262](https://github.com/Shai-Alit/sas-py-vscode/pull/262), squash
   `513078b`, merged 2026-12-04).
-- ☐ 14d — the SAS Libraries tree refreshed by every run, following the
-  active editor's session (decided); probe P6 done (Finding 14.10).
+- ☑ 14d — the SAS Libraries tree refreshed by every run, following the
+  active editor's session (decided), and the CAS tree with it; probes P6
+  and P16 done (Findings 14.10, 14.22); manual items 14.29–14.31 pass.
 - ☐ 14e — Sean's concurrency decision, then its ADR.
 
 **Added 2026-11-27, same session (Sean):** both views refresh themselves
@@ -752,6 +757,117 @@ pages it with a `rows` job (covered by `variables-webview-model.test.ts`,
 and by manual item 14.22's second hundred). Answered on the thread; no
 change.
 
+### 14d — the libraries trees refreshed by every run, 2026-12-04
+
+**Sean's choices** (2026-12-04): the tree re-reads through its own REST
+relations when a run ends, not through a fixed `dictionary` step in every
+job (amending Plan item 4); the CAS tree refreshes on the same event; and
+probe P16 approved, written up as Finding 14.22.
+
+**Why not the fixed step.** It would add a SAS step to every run, a new
+macro-variable transport, and a `dictionary.members` read that reaches
+into every database libref's catalog, every run, whether or not the tree
+is open. The REST re-read costs nothing while the tree is hidden, and P16
+showed the reads it needs already see what a run did, at once.
+
+**What a run's end does.**
+
+- The run paths report to one sink. `alsoOnRunEnded`
+  (`src/variables/model.ts`) passes everything to the Variables view and
+  then, for a run that delivered its snapshot, fires the run's surface on
+  `runEnds` (`src/extension.ts`). Only such a run counts: its `done`
+  settled with an outcome, after the submission guard was released, and
+  nothing of it is still running. A cancelled run may leave a statement
+  running server-side (Finding 76), behind which a library read would wait
+  (Finding 7.3), and a run path that threw before `done` settled may still
+  hold the guard. A run whose snapshot alone failed is skipped as well; the
+  trees then wait for a manual refresh or the next run.
+- **SAS Libraries** refreshes if it is visible and the run ran in the
+  session it reads (`src/data/libraryFollow.ts`: Run File's, or the one
+  every notebook on the profile shares, ADR-0035). A hidden tree refreshes
+  when shown, as before.
+- **CAS** refreshes after any such run if it is visible: it reads CAS
+  directly, so Python's CAS changes are invisible to a compute-side read.
+  It lists global tables only, so a table loaded into the user's own CAS
+  session and not promoted is not shown, refreshed or not.
+
+**Cheap enough to do every run** (Finding 14.22). Listing verde's 15
+libraries cost 17 requests and 4.7 s, almost all of it one `self` read per
+library; the `librefs` collection alone was 0.5 s, and neither collection
+carries an `ETag`. `LibraryDetailCache` (`src/data/adapter.ts`) keeps each
+library's detail for one session, so a listing follows `self` only for a
+libref the session has not listed before, and keeps only those the latest
+listing returned. The tree keeps one per session manager, so switching
+between Run File and a notebook reuses each. A refresh therefore costs the
+`librefs` collection, one read per new libref, and one `tables` read per
+expanded library. The Refresh button clears both and reads everything. A
+libref the user's code reassigned under the same name keeps its earlier
+detail, links included, until then; what its kept `tables` link lists has
+not been probed (Finding 14.22).
+
+**Which session it reads.** The tree follows the active editor's surface
+with the Variables view's own `activeSurface`, and keeps the last while an
+editor of neither kind is in front; when the notebook it follows closes,
+it follows the active editor, or Run File's session. Any `jupyter-notebook`
+editor counts as a notebook, as in the Variables view. Its title's
+description reads *Run File* or the notebook's file name. The decisions
+are `libraryFollow.ts`'s pure functions; `dataExplorer.ts` applies them. Opening a table, its properties, a CSV
+export and a drag build the same adapter, so they read the session the
+tree lists. While a notebook is followed:
+
+- a `not-connected` listing says *This notebook has no SAS Viya session
+  yet. Run a cell to start one, then refresh.*, since **Connect** starts
+  Run File's session, not the notebooks';
+- a listing that finds the session gone does not call `forgetProfile`,
+  which would drop Run File's connection. The notebook's next run finds
+  its dead session itself. Which session a listing read is judged by the
+  adapter that made it, not by what the tree follows when it returns.
+
+Tests: `data-adapter.test.ts` (the detail cache: none re-read in the same
+session, only the new one, everything in another session or after
+`clear`, only the latest listing kept), `data-library-follow.test.ts`
+(following, closing, refreshing), `variables-model.test.ts`
+(`alsoOnRunEnded`, only a run with a snapshot), and the tree's integration
+suite (the notebook's sentence replaces only `not-connected`'s; both
+callbacks are given the adapter whose listing failed).
+
+`npm run verify` green (2,482 unit; coverage 96.96/96.41/96.42/96.96);
+integration tier green (742 passing).
+
+**The adversarial pass** (a subagent, at Sean's request, 2026-12-04)
+raised six findings and five nits. Each was checked against the code; all
+were real, and every one but the last nit is folded in:
+
+- **The wrong session could be forgotten.** Whether to call
+  `forgetProfile` was decided from what the tree followed when a listing
+  returned, so switching editors mid-listing could drop Run File's healthy
+  connection. It is now decided by the adapter that made the listing.
+- **A refresh after a cancelled run could hang**, behind a statement still
+  running server-side, and **a run path that threw** before `done` settled
+  reported its end while the guard was held, leaving a "running" node. Both
+  are answered by refreshing only after a run that delivered its snapshot
+  (above), with no new parameter through the run paths.
+- **Unprobed claims.** The detail cache's comment and this entry stated
+  where a reassigned libref's tables are read from; the user pages claimed
+  tables written "anywhere" and session-scoped `swat` tables appear. Each
+  now says only what Finding 14.22 or the CAS tree's scope supports.
+- **The cache thrashed** between Run File and a notebook, one slot for
+  both; now one per session manager.
+- **The explorer's decisions were untested**, in a file outside coverage;
+  they are now pure functions in `libraryFollow.ts` with unit tests.
+- Nits folded in: a closed notebook is no longer followed; a hidden tree
+  no longer refreshes on an editor switch (it does when shown); the tree
+  test pins the sentence it keeps; the user page says any notebook editor
+  counts.
+- Not changed: a table node from the previous surface, clicked during the
+  refresh after an editor switch, is checked for busy against the new
+  surface's session, though its reads follow its own session's links. A
+  narrow window; recorded here as a known gap.
+
+After the fixes: `npm run verify` green (2,487 unit; coverage
+96.96/96.41/96.44/96.96); integration tier green (743 passing). Manual
+items 14.29–14.31 pass (Sean, 2026-12-07).
+
 ---
 
 ## Probe findings
@@ -1134,3 +1250,34 @@ rows 3.5 ms (195 KB), 10,000 rows 21 ms (2 MB), 100,000 rows 200 ms
 container, back with each run costs a run nothing it would notice; sending
 whole frames would not, and would not fit a macro variable anyway. Hence
 14c-iii's 64 KB budget.
+
+### Finding 14.22 — A run's librefs and `WORK` tables are listed at once; detail reads are the cost (2026-12-04)
+
+**Documented:** nothing on how soon the `DataAccessApi` reflects a libref
+or table a job created in the same session, or on conditional reads of
+its collections.
+
+**Observed** (probe P16, Sean's approval, one `SAS Studio compute context`
+session, deleted afterwards, read back `404`). Reads as the SAS Libraries
+tree makes them (`librefs` → each `self`; a library's `tables`):
+
+- A fresh session listed 15 libraries: 17 requests (2 pages, 15 `self`
+  reads), 4.65 s in sequence. The `librefs` collection alone: 0.51 s. A
+  `WORK` tables listing: 0.25–0.27 s.
+- Neither the `librefs` nor a `tables` collection response carried an
+  `ETag`, so there is nothing to ask "changed since?" with.
+- A job running `PROC PYTHON` whose Python called
+  `SAS.submit("libname pyd14 (work);")`, wrote `WORK.P14D_A` through
+  `SAS.submit` and `WORK.P14D_B` through `SAS.df2sd` (4.5 s): straight
+  afterwards `librefs` listed `PYD14`, and `WORK`'s and `PYD14`'s `tables`
+  both listed `P14D_A` and `P14D_B`.
+- A second job cleared the libref and deleted both tables: `librefs` no
+  longer listed `PYD14`, `WORK` listed nothing, and the cleared libref's
+  `tables` answered `404`.
+
+**What this establishes.** A refresh at a run's end shows what the run did
+to its own session's librefs and `WORK`, including through Python, with
+no wait. Its cost is almost all per-library `self` reads, which is why 14d
+keeps each library's detail per session. **Not settled:** a database
+libref, and a libref reassigned to another path under the same name.
+

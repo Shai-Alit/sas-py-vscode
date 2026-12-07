@@ -20,6 +20,19 @@ it shows an explicit **Connect** prompt rather than quietly starting one —
 opening a SAS process is a real cost, and it should only happen because you
 asked, whether by pressing that prompt or by running a Python file.
 
+## Which session it shows
+
+Run File and your notebooks run in separate sessions, and each has its own
+`WORK` and its own librefs. The view shows the session of the editor in
+front: a notebook's session while a notebook is active, Run File's
+otherwise. The view's title says which, *Run File* or the notebook's name.
+Every notebook on a profile shares one session, so they all show the same
+libraries. Any Jupyter notebook in front counts, even one you run with
+another kernel.
+
+A notebook's session starts with its first cell. Until then the view says
+so: run a cell, then refresh.
+
 ## Opening a table
 
 Click a table (or right-click it and choose **Open Table**) to open it in a
@@ -103,10 +116,16 @@ off, open an export of a table you do not trust in a text editor or
 
 ## Refreshing
 
-The view does not poll. Use the refresh button on the view's title bar, or
-**Python on Viya: Refresh SAS Libraries** from the Command Palette, after a
-library or table changes and you want the tree to catch up. It also refreshes
-itself when you connect, disconnect, or switch connection profile.
+The view refreshes itself when a run finishes in the session it shows, one
+you did not cancel: a libref your code assigned, or a table it wrote to `WORK`, appears without
+your doing anything. Libraries you have expanded stay
+expanded. While the view is hidden it waits, and refreshes when you show it.
+It also refreshes when you connect, disconnect, or switch connection profile.
+
+It does not poll, so a change made by something else, another session or a
+job, shows when you refresh: use the refresh button on the view's title bar,
+or **Python on Viya: Refresh SAS Libraries** from the Command Palette. That
+also re-reads each library's details, which a refresh after a run reuses.
 
 ## When it does not work
 

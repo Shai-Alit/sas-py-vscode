@@ -10,6 +10,14 @@ called out under **Changed** with a migration note.
 
 ## [Unreleased]
 
+### Fixed
+
+- **A `swat` `SASDataFrame` in the Variables view.** The frame a CAS
+  action answers with, such as `conn.fedsql.execDirect(...)`'s result,
+  showed only its type: no size, and it did not open. It now shows its
+  shape and size, opens in the data viewer, and has **Show Column
+  Summary**, the same as a pandas DataFrame.
+
 ## [0.1.8] - 2026-12-07
 
 ### Added

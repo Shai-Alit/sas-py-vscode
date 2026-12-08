@@ -70,6 +70,16 @@ const MAX_VALUE_CHARACTERS = 100;
  * 128 bits is not rendered (Python 3.12 refuses `repr` past 4,300 digits),
  * and a container stops at the room left, or at two levels deep. Anything
  * that is not a built-in is shown as `<TypeName>`.
+ *
+ * `sas_frame` matches `swat`'s `SASDataFrame`, the frame a CAS action
+ * answers with (Finding 14.23): a `pandas.DataFrame` subclass, so not
+ * matched by the pandas names. It is used only through `held_frame`, the
+ * plain `pandas.DataFrame` that shares its data, so none of its own
+ * overrides runs. `held_frame` first checks, by identity in the type's own
+ * `__mro__`, that it really is a `pandas.DataFrame`: a class that only
+ * borrows the name is refused as `not-frame` rather than handed to pandas,
+ * which would iterate it. `held_frame` raises `Refused`, defined in
+ * {@link VALUE_SOURCE}, which every user of this source also includes.
  */
 export const DESCRIBE_SOURCE: readonly string[] = [
   '    name_of = type.__dict__["__name__"].__get__',
@@ -87,6 +97,13 @@ export const DESCRIBE_SOURCE: readonly string[] = [
   "    texts = (str, bytes, bytearray)",
   "    containers = (list, tuple, dict, set, frozenset)",
   "    sized = texts + containers + (range,)",
+  "    def sas_frame(module, kind_name):",
+  '        return module == "swat.dataframe" and kind_name == "SASDataFrame"',
+  "    def held_frame(value):",
+  "        import pandas",
+  "        if not one_of(pandas.DataFrame, mro_of(type(value))):",
+  '            raise Refused("not-frame")',
+  "        return pandas.DataFrame(value, copy=False)",
   "    def short(value, room, depth):",
   "        kind = type(value)",
   "        if kind is int:",
@@ -138,6 +155,10 @@ export const DESCRIBE_SOURCE: readonly string[] = [
   '                extra["shape"] = [int(n) for n in value.shape]',
   "                usage = value.memory_usage(index=True, deep=False)",
   '                extra["bytes"] = int(usage.sum() if kind_name == "DataFrame" else usage)',
+  "            elif sas_frame(module, kind_name):",
+  "                held = held_frame(value)",
+  '                extra["shape"] = [int(n) for n in held.shape]',
+  '                extra["bytes"] = int(held.memory_usage(index=True, deep=False).sum())',
   "            if kind is int or one_of(kind, plain) or one_of(kind, sized):",
   `                extra["value"] = short(value, ${String(MAX_VALUE_CHARACTERS)}, 0)`,
   "            entry.update(extra)",
@@ -152,10 +173,12 @@ export const DESCRIBE_SOURCE: readonly string[] = [
  * `datetime`, `decimal`, `hashlib` and `json` first.
  *
  * `resolve` walks a path through exact built-in containers only.
- * `children` lists one. `frame` turns a DataFrame, a Series or a 1-D or
- * 2-D `ndarray` into a DataFrame; an `ndarray` needs pandas, imported then
- * and not before. `frame_answer` describes one, with its first rows if
- * asked. `rows` filters, sorts and pages one; `summary` describes each of
+ * `children` lists one. `frame` turns a DataFrame, a Series, a `swat`
+ * `SASDataFrame` or a 1-D or 2-D `ndarray` into a DataFrame; an `ndarray`
+ * needs pandas, imported then and not before. `frame_answer` describes
+ * one, with its first rows if asked; a caller that has already built the
+ * frame passes it as `table`. `rows` filters, sorts and pages one;
+ * `summary` describes each of
  * its columns. `cell` reduces one value to a JSON scalar, and a column's
  * label to text. `sort_key` is what an object column sorts by; a
  * categorical sorts by its categories' order, as pandas does. A page that
@@ -240,6 +263,8 @@ export const VALUE_SOURCE: readonly string[] = [
   "                return value",
   '            if kind_name == "Series":',
   "                return value.to_frame()",
+  "        if sas_frame(module, kind_name):",
+  "            return held_frame(value)",
   '        if module == "numpy" and kind_name == "ndarray" and (value.ndim == 1 or value.ndim == 2):',
   "            import pandas",
   "            return pandas.DataFrame(value)",
@@ -338,8 +363,9 @@ export const VALUE_SOURCE: readonly string[] = [
   "        fields = [part.index.get_level_values(n).tolist() for n in range(part.index.nlevels)]",
   "        fields += [part.iloc[:, n].tolist() for n in range(part.shape[1])]",
   "        return [[cell(field[row]) for field in fields] for row in range(len(part))]",
-  "    def frame_answer(value, trail, first):",
-  "        table = frame(value)",
+  "    def frame_answer(value, trail, first, table=None):",
+  "        if table is None:",
+  "            table = frame(value)",
   "        found = columns(table)",
   '        result = {"kind": "frame", "trail": trail, "type": text(qualname_of(type(value))), "columns": found, "rowCount": len(table), "signature": signature(found)}',
   "        if first:",

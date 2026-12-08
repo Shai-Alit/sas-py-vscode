@@ -40,7 +40,9 @@
  *   from built-in containers. NumPy arrays and pandas objects report shape
  *   and bytes, from their own libraries, never values. pandas 3 gives its
  *   public classes the module `pandas`, pandas 2 `pandas.core.frame` and
- *   the like (Finding 14.13), so both are matched.
+ *   the like (Finding 14.13), so both are matched. `swat`'s
+ *   `SASDataFrame`, a pandas subclass, is matched by its own name and read
+ *   only as the plain DataFrame it holds (Finding 14.23).
  * - **One awkward name cannot stop it.** Each name's size and value are
  *   worked out inside a `try`; one that raises (`len(range(2**64))` does) is
  *   listed with its type alone.
@@ -177,13 +179,14 @@ export const VARIABLES_SOURCE: readonly string[] = [
   "                if len(value) == 0:",
   "                    continue",
   "                result = children(value, [name])",
-  '            elif ((module == "pandas" or module.startswith("pandas.")) and (kind_name == "DataFrame" or kind_name == "Series")) or (module == "numpy" and kind_name == "ndarray" and "pandas" in sys.modules):',
-  "                shape = value.shape",
+  '            elif ((module == "pandas" or module.startswith("pandas.")) and (kind_name == "DataFrame" or kind_name == "Series")) or sas_frame(module, kind_name) or (module == "numpy" and kind_name == "ndarray" and "pandas" in sys.modules):',
+  "                held = held_frame(value) if sas_frame(module, kind_name) else None",
+  "                shape = (value if held is None else held).shape",
   "                width = 1 if len(shape) == 1 else int(shape[1])",
   `                height = min(int(shape[0]), ${String(PREFETCH_ROWS)})`,
   `                if width * (${String(PREFETCH_COLUMN_BYTES)} + ${String(PREFETCH_CELL_BYTES)} * height) > room:`,
   "                    continue",
-  `                result = frame_answer(value, [name], ${String(PREFETCH_ROWS)})`,
+  `                result = frame_answer(value, [name], ${String(PREFETCH_ROWS)}, held)`,
   "            else:",
   "                continue",
   '            encoded = json.dumps({"name": name, "result": result}, ensure_ascii=True, allow_nan=False, separators=(",", ":"))',

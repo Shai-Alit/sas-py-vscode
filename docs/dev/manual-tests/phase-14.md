@@ -481,3 +481,33 @@ by every run" and [Browsing SAS libraries](../../browsing-sas-libraries.md#which
       expand the server and `CASUSER`. Run `cas_demo.py`.
       **Expect:** when the run ends, without pressing Refresh, `CASUSER`
       lists `P14D_CAS`. Run `cas_clear.py`: it disappears the same way.
+
+## Post-release fix — a `SASDataFrame` in the Variables view
+
+See `docs/phases/phase-14.md`'s entry "Post-release fix — a
+`SASDataFrame` in the Variables view" and Finding 14.23.
+
+### One-time setup
+
+1. Build a `.vsix` from this branch, install it and **Reload Window**, as
+   for 14c.
+2. **File → Open Folder** on
+   `docs/dev/manual-tests/fixtures/phase-14/sasdf`, and connect. The
+   profile's Python needs `pandas` and `swat`.
+3. Keep **View → Output → Python on Viya** open. Nothing below should add
+   a warning to it.
+
+### Items
+
+- [x] **14.32** **A `SASDataFrame` has a size and opens.** Open
+      `sasdf_demo.py` and run **Python on Viya: Run File**.
+      **Expect:** in the Variables view, `sdf` reads `SASDataFrame` with
+      `300 × 3` and a size in memory, the same size as `plain` (a
+      `DataFrame`). Hover over `sdf`: the type reads
+      `swat.dataframe.SASDataFrame` and says it can be opened.
+      Double-click it: the data viewer opens at once with its 300 rows,
+      the index first, then `month`, `net_sales` and `region`. Sort by
+      `net_sales` descending: row 299 comes first. Filter with
+      `region == "west"`: 100 rows. Right-click `sdf` → **Show Column
+      Summary**: three rows, `net_sales` with its minimum, maximum and
+      mean.

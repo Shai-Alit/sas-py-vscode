@@ -267,6 +267,28 @@ describe("variables/model", () => {
       );
     });
 
+    it("opens swat's SASDataFrame, and nothing else of that name (Finding 14.23)", () => {
+      assert.equal(
+        openKind({
+          name: "df",
+          type: "SASDataFrame",
+          module: "swat.dataframe",
+        }),
+        "frame",
+      );
+      for (const module of ["swat", "__main__", "swat.dataframe.extra"]) {
+        assert.equal(
+          openKind({ name: "df", type: "SASDataFrame", module }),
+          undefined,
+          module,
+        );
+      }
+      assert.equal(
+        openKind({ name: "t", type: "CASTable", module: "swat.cas.table" }),
+        undefined,
+      );
+    });
+
     it("opens a one- or two-dimensional array, and nothing deeper", () => {
       const array = (shape: number[]) =>
         openKind({ name: "a", type: "ndarray", module: "numpy", shape });

@@ -924,8 +924,16 @@ suites each gain a case with a stand-in subclass whose overrides record a
 call, plus a name-only spoof that must be refused uncalled, and
 `variables-model.test.ts` one for `openKind`. Manual item **14.32** added
 and passed against a `.vsix` built from the branch. The adversarial
-self-review ran before any push and its findings were folded in. Ships as
-`v0.1.9`.
+self-review ran before any push and its findings were folded in. Merged as
+[PR #272](https://github.com/Shai-Alit/sas-py-vscode/pull/272), squash
+`1a6323d`; Codex's one blocking claim on it (a `NameError` from
+`VALUE_SOURCE`) was wrong on inspection, since both helper scripts splice
+`DESCRIBE_SOURCE` into the same function first, so nothing changed.
+
+**Released** 2026-12-08 as `v0.1.9`, from release PR
+[#273](https://github.com/Shai-Alit/sas-py-vscode/pull/273), squash
+`2853fc1`: VS Marketplace, Open VSX and the
+[GitHub Release](https://github.com/Shai-Alit/sas-py-vscode/releases/tag/v0.1.9).
 
 ---
 

@@ -256,14 +256,18 @@ from release PR [#266](https://github.com/Shai-Alit/sas-py-vscode/pull/266)
 (squash `3177275`). The post-publish manual pass (D7) is Sean's to run. A
 patch release follows only if a fix is needed.
 
-**In progress: a post-release fix, `fix/variables-sasdataframe`
-(2026-12-08).** A user reported that a `swat` `SASDataFrame` showed no
-size in the Variables view; it did not open either. The fix matches that
-one class and reads it as the plain DataFrame it holds (Finding 14.23).
-Full account in [`docs/phases/phase-14.md`](docs/phases/phase-14.md)'s
-"Post-release fix" Runbook entry. Adversarial self-review answered and
-folded in; manual item 14.32 passed. **Next:** merge the fix, then release
-it as `v0.1.9` (`docs/release-checklist.md` D1–D8).
+**`v0.1.9` shipped 2026-12-08, a patch release.** A user reported that a
+`swat` `SASDataFrame` showed no size in the Variables view and did not
+open. The fix matches that one class and reads it as the plain DataFrame
+it holds (Finding 14.23), merged as
+[PR #272](https://github.com/Shai-Alit/sas-py-vscode/pull/272), squash
+`1a6323d`. `release.yml` published it to the VS Marketplace and Open VSX
+and created the
+[GitHub Release](https://github.com/Shai-Alit/sas-py-vscode/releases/tag/v0.1.9),
+from release PR [#273](https://github.com/Shai-Alit/sas-py-vscode/pull/273)
+(squash `2853fc1`). Full account in
+[`docs/phases/phase-14.md`](docs/phases/phase-14.md)'s "Post-release fix"
+Runbook entry. The post-publish manual pass (D7) is Sean's to run.
 
 ## Phase 5→6 housekeeping — done 2026-09-09
 

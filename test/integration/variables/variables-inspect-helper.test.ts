@@ -114,6 +114,26 @@ class Tag:
         return self is other
 tag_a, tag_b = Tag(), Tag()
 tagged = pd.DataFrame({"t": pd.Categorical([tag_b, tag_a, tag_b], categories=[tag_a, tag_b])})
+class SASDataFrame(pd.DataFrame):
+    @property
+    def _constructor(self):
+        calls.append("_constructor")
+        return SASDataFrame
+    def __getitem__(self, key):
+        calls.append("__getitem__")
+        return super().__getitem__(key)
+    def query(self, *args, **kwargs):
+        calls.append("query")
+        return super().query(*args, **kwargs)
+    def __len__(self):
+        calls.append("__len__")
+        return super().__len__()
+SASDataFrame.__module__ = "swat.dataframe"
+sas_frame = SASDataFrame({"n": [2.5, 1.5, 3.0], "s": ["b", "a", "c"]})
+SasSpoof = type("SASDataFrame", (), {"__iter__": lambda self: calls.append("__iter__") or iter([]), "__len__": lambda self: calls.append("__len__") or 0})
+SasSpoof.__module__ = "swat.dataframe"
+sas_spoof = SasSpoof()
+calls.clear()
 `;
 
 const EPILOGUE = `
@@ -443,6 +463,42 @@ describe("inspect helper under a real Python (14c-ii)", function () {
       assert.deepEqual(page, { kind: "rows", rows: [[1, 3, 4, 5]], count: 2 });
       assert.deepEqual(
         run({ kind: "frame", path: { name: "cube", steps: [] } }, true).result,
+        { kind: "error", reason: "not-frame" },
+      );
+    });
+
+    it("opens, filters, sorts and summarises swat's SASDataFrame without its overrides (Finding 14.23)", () => {
+      const frame = frameOf("sas_frame");
+      assert.equal(frame.type, "SASDataFrame");
+      assert.equal(frame.rowCount, 3);
+      const page = rows("sas_frame", frame.signature, {
+        query: "n > 2",
+        sort: [{ field: "c0", descending: false }],
+      });
+      assert.deepEqual(page, {
+        kind: "rows",
+        rows: [
+          [0, 2.5, "b"],
+          [2, 3.0, "c"],
+        ],
+        count: 2,
+      });
+      const { result } = run(
+        { kind: "summary", path: { name: "sas_frame", steps: [] } },
+        true,
+      );
+      assert.equal(result?.kind, "summary");
+      assert.deepEqual(
+        result.columns.map((column) => [column.label, column.count]),
+        [
+          ["n", 3],
+          ["s", 3],
+        ],
+      );
+      // Only the name, not a pandas.DataFrame: refused, never iterated.
+      assert.deepEqual(
+        run({ kind: "frame", path: { name: "sas_spoof", steps: [] } }, true)
+          .result,
         { kind: "error", reason: "not-frame" },
       );
     });

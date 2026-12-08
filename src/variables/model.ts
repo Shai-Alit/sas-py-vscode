@@ -239,8 +239,9 @@ const CONTAINERS: ReadonlySet<string> = new Set([
  * container lists its children; a DataFrame, a Series, or an `ndarray` of
  * one or two dimensions opens in the data viewer. pandas' module is `pandas`
  * under pandas 3 and `pandas.core.frame` and the like under pandas 2
- * (Finding 14.13). Nothing else opens: looking inside a user's own object
- * could run its code.
+ * (Finding 14.13). `swat`'s `SASDataFrame`, what a CAS action answers with,
+ * opens as the DataFrame it is (Finding 14.23). Nothing else opens: looking
+ * inside a user's own object could run its code.
  */
 export function openKind(entry: VariableEntry): OpenKind | undefined {
   if (entry.module === "builtins" && CONTAINERS.has(entry.type)) {
@@ -251,6 +252,9 @@ export function openKind(entry: VariableEntry): OpenKind | undefined {
   const pandas =
     entry.module === "pandas" || entry.module.startsWith("pandas.");
   if (pandas && (entry.type === "DataFrame" || entry.type === "Series")) {
+    return "frame";
+  }
+  if (entry.module === "swat.dataframe" && entry.type === "SASDataFrame") {
     return "frame";
   }
   if (

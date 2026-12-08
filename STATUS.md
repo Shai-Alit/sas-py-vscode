@@ -238,7 +238,7 @@ Pylance's "stub only" warning quieted for Viya-only imports, and the SAS
 Libraries and CAS trees refreshed after every run, following the active
 editor's session ([ADR-0027](docs/adr/0027-library-adapter-shape.md)
 amended). 14e decided no concurrency change, so ADR-0012 stands. Findings
-14.1–14.22 and the slice-by-slice account are in
+14.1–14.23 and the slice-by-slice account are in
 [`docs/phases/phase-14.md`](docs/phases/phase-14.md). Final merge: 14d as
 [PR #263](https://github.com/Shai-Alit/sas-py-vscode/pull/263), squash
 `cb4ba09`. **The Phase 14 housekeeping (`HOUSEKEEPING.md`) ran
@@ -255,6 +255,15 @@ published it to the VS Marketplace and Open VSX and created the
 from release PR [#266](https://github.com/Shai-Alit/sas-py-vscode/pull/266)
 (squash `3177275`). The post-publish manual pass (D7) is Sean's to run. A
 patch release follows only if a fix is needed.
+
+**In progress: a post-release fix, `fix/variables-sasdataframe`
+(2026-12-08).** A user reported that a `swat` `SASDataFrame` showed no
+size in the Variables view; it did not open either. The fix matches that
+one class and reads it as the plain DataFrame it holds (Finding 14.23).
+Full account in [`docs/phases/phase-14.md`](docs/phases/phase-14.md)'s
+"Post-release fix" Runbook entry. Adversarial self-review answered and
+folded in; manual item 14.32 passed. **Next:** merge the fix, then release
+it as `v0.1.9` (`docs/release-checklist.md` D1–D8).
 
 ## Phase 5→6 housekeeping — done 2026-09-09
 

@@ -897,6 +897,36 @@ checkpoint (`HOUSEKEEPING.md`) is next.
 `3177275`: VS Marketplace, Open VSX and the
 [GitHub Release](https://github.com/Shai-Alit/sas-py-vscode/releases/tag/v0.1.8).
 
+### Post-release fix — a `SASDataFrame` in the Variables view, 2026-12-08
+
+**Reported** by a user on `v0.1.8`: after a `swat` FedSQL query, `df`
+(a `SASDataFrame`) showed no size in the Variables view. It also did not
+open. Every check of a frame (`describe`, `frame` and the values sent back
+in the helpers, `openKind` in `src/variables/model.ts`) matched pandas'
+own module and class names exactly, and `swat`'s subclass has module
+`swat.dataframe` (Finding 12.7 measured the type; Finding 14.23 the rest).
+Matching exactly was deliberate, so that no subclass override runs, but it
+also left out the frame most CAS work produces.
+
+**Fix** (`fix/variables-sasdataframe`): `SASDataFrame` is matched by its
+own module and name, and only that class: a user's own class of that name,
+or any other subclass, still gets its type alone. A class that takes that
+module and name without being a `pandas.DataFrame` subclass, checked by
+identity in its own `__mro__`, is refused before pandas can iterate it. It
+is read only through
+`pandas.DataFrame(value, copy=False)`, the plain frame that shares its data
+(Finding 14.23), so none of its overrides (`_constructor`, `__getitem__`
+and the rest) runs. The helpers, the values sent back and `openKind` all
+accept it, so it gets a shape and size, opens in the data viewer, and has
+**Show Column Summary**. `swat` 1.18.1's source was read first: it is the
+only pandas subclass `swat` defines. Tests: the helper and inspect-helper
+suites each gain a case with a stand-in subclass whose overrides record a
+call, plus a name-only spoof that must be refused uncalled, and
+`variables-model.test.ts` one for `openKind`. Manual item **14.32** added
+and passed against a `.vsix` built from the branch. The adversarial
+self-review ran before any push and its findings were folded in. Ships as
+`v0.1.9`.
+
 ---
 
 ## Probe findings
@@ -1310,3 +1340,30 @@ no wait. Its cost is almost all per-library `self` reads, which is why 14d
 keeps each library's detail per session. **Not settled:** a database
 libref, and a libref reassigned to another path under the same name.
 
+### Finding 14.23 — `swat`'s `SASDataFrame` reads as a plain DataFrame for nothing (2026-12-08)
+
+**Documented:** `swat`'s reference calls `SASDataFrame` "a simple subclass
+of `pandas.DataFrame`" (Finding 12.7 measured that a FedSQL result is
+one). `swat` 1.18.1's source (`swat/dataframe.py`) overrides
+`_constructor`, `__getitem__`, `__setitem__`, `pop`, `insert` and the
+`repr` family, not `shape` or `memory_usage`, and defines no other pandas
+subclass.
+
+**Observed** (probe P17, a throwaway `SAS Studio compute context` session,
+deleted afterwards, read back `404`): Python 3.12.12, pandas 3.0.5, NumPy
+2.5.3, `swat` 1.18.1. A `SASDataFrame` built in `PROC PYTHON`, read
+through `type`'s own descriptors as the helper reads it: module
+`swat.dataframe`, name and qualified name `SASDataFrame`, `pandas.DataFrame`
+second in its MRO. `pandas.DataFrame(value, copy=False)` is a
+`pandas.DataFrame` (module `pandas`) of the same shape, dtypes and
+`memory_usage` (264 bytes for both, on a 4×4 frame), sharing its memory;
+for a 1,000,000-row frame it took 42 µs and still shared memory. Sliced
+directly, a `SASDataFrame` answers a `SASDataFrame` (its `_constructor`);
+the plain one's `query` and `sort_values` behave as pandas'.
+
+**What this establishes.** The pandas name checks never match a
+`SASDataFrame`, so before the fix it got its type alone. Reading it
+through `pandas.DataFrame(value, copy=False)` costs nothing measurable,
+copies nothing, and leaves no `SASDataFrame` method in the path. **Not
+settled:** `swat` versions other than 1.18.1, and a `SASDataFrame` with a
+`MultiIndex` from a by-group result.

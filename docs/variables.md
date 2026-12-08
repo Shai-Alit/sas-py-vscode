@@ -34,7 +34,7 @@ or a settings page, leaves the view as it was.
 | A string | its type and the start of the text |
 | A list, tuple, dict or set | its type, `len`, and its first items |
 | A NumPy array | `ndarray[float64]`, its shape and its size in memory |
-| A pandas DataFrame or Series | its shape and its size in memory |
+| A pandas DataFrame or Series, or a `swat` `SASDataFrame` | its shape and its size in memory |
 | Anything else | its type only |
 
 Hover over a row for the full type, including the module it comes from.
@@ -87,8 +87,9 @@ Double-click a row, or select it and press Enter:
   table shows where you are, such as `settings › 'nested' › 'deep'`;
   click a part of it to go back up. A tab lists the first 1,000 items and
   says how many it left out.
-- **A pandas DataFrame or Series, or a one- or two-dimensional NumPy
-  array**, opens in the data viewer, the same one SAS tables open in. Its
+- **A pandas DataFrame or Series, a `swat` `SASDataFrame` (what a CAS
+  action answers with), or a one- or two-dimensional NumPy array**, opens
+  in the data viewer, the same one SAS tables open in. Its
   index comes first, then its columns, each headed with its name and dtype.
   Rows arrive a page at a time as you scroll. Click a heading to sort, done
   by pandas on SAS Viya. The filter box takes a pandas

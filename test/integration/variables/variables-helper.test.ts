@@ -356,5 +356,75 @@ describe("variables helper under a real Python (14c)", function () {
       assert.equal(frame.firstRows?.length, 100);
       assert.deepEqual(frame.firstRows[99], [99, 99, "s"]);
     });
+
+    it("lists and sends swat's SASDataFrame through the DataFrame it holds (Finding 14.23)", function () {
+      const probe = spawnSync(python ?? "", ["-c", "import pandas"], {
+        encoding: "utf8",
+      });
+      if (probe.status !== 0) this.skip();
+      // A stand-in with SASDataFrame's module and name, whose overrides
+      // record a call: the helper reads it only as a plain DataFrame. One
+      // of the same name in the user's own module gets its type alone.
+      const sasFrame = [
+        "import pandas as pd",
+        "class SASDataFrame(pd.DataFrame):",
+        "    @property",
+        "    def _constructor(self):",
+        "        calls.append('_constructor')",
+        "        return SASDataFrame",
+        "    def __getitem__(self, key):",
+        "        calls.append('__getitem__')",
+        "        return super().__getitem__(key)",
+        "    def memory_usage(self, *args, **kwargs):",
+        "        calls.append('memory_usage')",
+        "        return super().memory_usage(*args, **kwargs)",
+        "    def __len__(self):",
+        "        calls.append('__len__')",
+        "        return super().__len__()",
+        "Lookalike = type('SASDataFrame', (SASDataFrame,), {})",
+        "SASDataFrame.__module__ = 'swat.dataframe'",
+        "sdf = SASDataFrame({'x': range(250), 'y': ['s'] * 250})",
+        "lookalike = Lookalike({'x': [1]})",
+        "Spoof = type('SASDataFrame', (), {'__iter__': lambda self: calls.append('__iter__') or iter([]), '__len__': lambda self: calls.append('__len__') or 0})",
+        "Spoof.__module__ = 'swat.dataframe'",
+        "spoof = Spoof()",
+        "plain_bytes = int(pd.DataFrame({'x': range(250), 'y': ['s'] * 250}).memory_usage(index=True, deep=False).sum())",
+        "calls.clear()",
+      ].join("\n");
+      const run = runHelper(python ?? "", `${PRELUDE}\n${sasFrame}\n`, false);
+      assert.deepEqual(run.calls, []);
+      const byName = new Map(
+        snapshotOf(run).variables.map((entry) => [entry.name, entry]),
+      );
+      const plainBytes = Number(byName.get("plain_bytes")?.value);
+      assert.ok(plainBytes > 0);
+      assert.deepEqual(byName.get("sdf"), {
+        name: "sdf",
+        type: "SASDataFrame",
+        module: "swat.dataframe",
+        shape: [250, 2],
+        bytes: plainBytes,
+      });
+      assert.deepEqual(byName.get("lookalike"), {
+        name: "lookalike",
+        type: "SASDataFrame",
+        module: "__main__",
+      });
+      // The right name and module but not a pandas.DataFrame: type alone.
+      assert.deepEqual(byName.get("spoof"), {
+        name: "spoof",
+        type: "SASDataFrame",
+        module: "swat.dataframe",
+      });
+      const sent = sentBack(run);
+      const frame = sent?.get("sdf");
+      assert.equal(frame?.kind, "frame");
+      assert.equal(frame.type, "SASDataFrame");
+      assert.equal(frame.rowCount, 250);
+      assert.equal(frame.firstRows?.length, 100);
+      assert.deepEqual(frame.firstRows[99], [99, 99, "s"]);
+      assert.ok(!sent?.has("lookalike"));
+      assert.ok(!sent?.has("spoof"));
+    });
   });
 });

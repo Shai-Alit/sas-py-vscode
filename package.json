@@ -1063,7 +1063,7 @@
     "@vscode/l10n-dev": "0.0.35",
     "@vscode/python-extension": "1.0.6",
     "@vscode/test-electron": "3.1.0",
-    "@vscode/vsce": "3.9.2",
+    "@vscode/vsce": "4.1.1",
     "ag-grid-community": "36.3.0",
     "ag-grid-react": "36.3.0",
     "c8": "12.0.0",

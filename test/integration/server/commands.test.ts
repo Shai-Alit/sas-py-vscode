@@ -19,6 +19,7 @@ import {
   deleteServerItem,
   downloadServerItem,
   renameServerItem,
+  uploadFolderToServerFolder,
   uploadToServerFolder,
   type ServerCommandDeps,
 } from "../../../src/server/serverCommands";
@@ -86,6 +87,7 @@ function fakeAdapter(
     move: record("move"),
     delete: record("delete"),
     getChildren: record("getChildren"),
+    stat: record("stat"),
     downloadFile: record("downloadFile"),
   } as unknown as ServerAdapter;
 }
@@ -480,6 +482,167 @@ describe("SAS Server commands (13p-ii)", () => {
       );
       assert.match(holder.errorToasts[0] ?? "", /already exists/);
       assert.match(holder.errors[0] ?? "", /^SAS Server: upload of "up\.txt"/);
+    });
+
+    /** `proj/a.txt` and `proj/sub/b.txt` under the test's directory. */
+    function localTree(): string {
+      const proj = path.join(dir, "proj");
+      fs.mkdirSync(path.join(proj, "sub"), { recursive: true });
+      fs.writeFileSync(path.join(proj, "a.txt"), "A");
+      fs.writeFileSync(path.join(proj, "sub", "b.txt"), "B");
+      return proj;
+    }
+
+    /** `createFolder` answering a folder at the path asked for. */
+    function madeFolder(parent: unknown, name: unknown) {
+      return Promise.resolve({
+        ok: true,
+        value: serverItem(
+          `${(parent as ServerItem).path}/${String(name)}`,
+          true,
+        ),
+      });
+    }
+
+    /** `stat` answering a folder at each path in `folders`, a file at each
+     * in `files`, and `path-not-found` anywhere else. */
+    function statFrom(folders: string[], files: string[] = []) {
+      return (statPath: unknown) => {
+        const at = statPath as string;
+        if (folders.includes(at) || files.includes(at)) {
+          return Promise.resolve({
+            ok: true,
+            value: serverItem(at, folders.includes(at)),
+          });
+        }
+        return Promise.resolve(
+          failure({ code: "path-not-found", path: at, error: { status: 404 } }),
+        );
+      };
+    }
+
+    /** Each call as `[method, first path or folder, name]`. */
+    function trace(calls: Calls): unknown[][] {
+      return calls.map((call) => {
+        const [first, second] = call.args;
+        return [
+          call.method,
+          typeof first === "string" ? first : (first as ServerItem).path,
+          typeof second === "string" ? second : undefined,
+        ];
+      });
+    }
+
+    it("uploads a folder tree into a folder of that name already there, reading each folder by path (16b)", async () => {
+      const proj = localTree();
+      const holder = harness((calls) =>
+        fakeAdapter(calls, {
+          stat: statFrom(["/tmp/proj"]),
+          createFolder: madeFolder,
+        }),
+      );
+      holder.pick = [vscode.Uri.file(proj)];
+      await withStubs(holder, () =>
+        uploadFolderToServerFolder(holder.deps, node(tmp)),
+      );
+      // No listing at all: a listing hides dot-folders (Finding 16.5).
+      assert.deepEqual(trace(holder.calls), [
+        ["stat", "/tmp/proj", undefined],
+        ["stat", "/tmp/proj/sub", undefined],
+        ["createFolder", "/tmp/proj", "sub"],
+        ["createFile", "/tmp/proj", "a.txt"],
+        ["createFile", "/tmp/proj/sub", "b.txt"],
+      ]);
+      assert.deepEqual(holder.info, ['Uploaded 2 files to "tmp".']);
+      assert.equal(holder.refreshed, 1);
+    });
+
+    it("creates a new folder's own folders without reading them first", async () => {
+      const proj = localTree();
+      const holder = harness((calls) =>
+        fakeAdapter(calls, {
+          stat: statFrom([]),
+          createFolder: madeFolder,
+        }),
+      );
+      holder.pick = [vscode.Uri.file(proj)];
+      await withStubs(holder, () =>
+        uploadFolderToServerFolder(holder.deps, node(tmp)),
+      );
+      assert.deepEqual(
+        trace(holder.calls).filter((call) => call[0] !== "createFile"),
+        [
+          ["stat", "/tmp/proj", undefined],
+          ["createFolder", "/tmp", "proj"],
+          ["createFolder", "/tmp/proj", "sub"],
+        ],
+      );
+      assert.deepEqual(holder.info, ['Uploaded 2 files to "tmp".']);
+    });
+
+    it("sends nothing below a folder a file is in the way of, and says which folder", async () => {
+      const proj = localTree();
+      const holder = harness((calls) =>
+        fakeAdapter(calls, {
+          stat: statFrom([], ["/tmp/proj"]),
+          createFolder: () =>
+            Promise.resolve(
+              failure({
+                code: "name-taken",
+                path: "/tmp/proj",
+                error: { status: 409 },
+              }),
+            ),
+        }),
+      );
+      holder.pick = [vscode.Uri.file(proj)];
+      await withStubs(holder, () =>
+        uploadFolderToServerFolder(holder.deps, node(tmp)),
+      );
+      assert.deepEqual(
+        holder.calls.map((call) => call.method),
+        ["stat", "createFolder"],
+      );
+      assert.match(
+        holder.errorToasts[0] ?? "",
+        /^Uploaded 0 of 2 files to "tmp"\. Could not upload "proj"\. .*already exists/,
+      );
+      assert.match(holder.errors[0] ?? "", /^SAS Server: upload of "proj"/);
+    });
+
+    it("reports a folder whose read fails, and creates nothing in its place", async () => {
+      const proj = localTree();
+      const holder = harness((calls) =>
+        fakeAdapter(calls, {
+          stat: () => Promise.resolve(failure({ code: "not-connected" })),
+        }),
+      );
+      holder.pick = [vscode.Uri.file(proj)];
+      await withStubs(holder, () =>
+        uploadFolderToServerFolder(holder.deps, node(tmp)),
+      );
+      assert.deepEqual(
+        holder.calls.map((call) => call.method),
+        ["stat"],
+      );
+      assert.match(holder.errorToasts[0] ?? "", /Could not upload "proj"/);
+    });
+
+    it("asks before sending more than 500 files, and sends nothing when the user declines", async () => {
+      const big = path.join(dir, "big");
+      fs.mkdirSync(big);
+      for (let i = 0; i < 501; i += 1) {
+        fs.writeFileSync(path.join(big, `f${String(i)}.txt`), "x");
+      }
+      const holder = harness();
+      holder.pick = [vscode.Uri.file(big)];
+      holder.confirm = undefined;
+      await withStubs(holder, () =>
+        uploadFolderToServerFolder(holder.deps, node(tmp)),
+      );
+      assert.deepEqual(holder.warnings, ['Upload 501 files to "tmp"?']);
+      assert.deepEqual(holder.calls, []);
+      assert.equal(holder.refreshed, 0);
     });
 
     it("downloads a folder through its listing, writing each file", async () => {

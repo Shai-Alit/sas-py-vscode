@@ -9,9 +9,14 @@
  *
  * Structure follows: `uploadResource` / `uploadUrisToTarget` /
  * `downloadContentItems` in sassoftware/vscode-sas-extension (Apache-2.0) —
- * read for what they do, not transcribed. Upstream also uploads folders, from
- * a platform-dependent picker; this slice uploads files only, several at a
- * time, and downloads a file or a whole folder.
+ * read for what they do, not transcribed. 13a uploaded files only, several at
+ * a time, and downloaded a file or a whole folder. 16b adds **Upload
+ * Folders...** ({@link uploadFolders}): upstream offers files and folders
+ * from one picker on macOS only, since the other platforms' pickers cannot
+ * pick both, so this extension has two commands everywhere. What it sends is
+ * planned by `src/content/upload.ts`, unit-tested; a folder whose name is
+ * already taken is merged into, not refused (ADR-0051), which upstream does
+ * not do.
  *
  * A thin `vscode` shell. {@link uploadFiles} and {@link downloadItem} talk to
  * a view only through a {@link TransferEndpoint}: create a file with its
@@ -35,6 +40,7 @@ import * as vscode from "vscode";
 
 import { MAX_TRANSFER_BYTES, type ContentAdapter } from "./adapter";
 import { type ContentCommandDeps } from "./contentCommands";
+import { type ContentResult } from "./client";
 import { localiseContentProblem, reportNoTarget } from "./messages";
 import { describeContentProblem, type ContentProblem } from "./problems";
 import {
@@ -44,9 +50,20 @@ import {
   type DownloadPlan,
   type SkipReason,
 } from "./transfer";
-import { type ContentItem } from "./types";
+import { isContainer, type ContentItem } from "./types";
+import {
+  findExistingFolder,
+  pathKey,
+  planTreeUpload,
+  sameNameIgnoringCase,
+  UPLOAD_CONFIRM_THRESHOLD,
+  type LocalKind,
+  type LocalTree,
+  type UploadRules,
+  type UploadSkipReason,
+} from "./upload";
 
-/** Registers the two commands. Every disposable goes on `context.subscriptions`. */
+/** Registers the three commands. Every disposable goes on `context.subscriptions`. */
 export function registerContentTransferCommands(
   context: vscode.ExtensionContext,
   deps: ContentCommandDeps,
@@ -55,6 +72,10 @@ export function registerContentTransferCommands(
     vscode.commands.registerCommand(
       "pythonOnViya.uploadToContentFolder",
       (item?: ContentItem) => upload(deps, item),
+    ),
+    vscode.commands.registerCommand(
+      "pythonOnViya.uploadFolderToContentFolder",
+      (item?: ContentItem) => uploadFolder(deps, item),
     ),
     vscode.commands.registerCommand(
       "pythonOnViya.downloadContentItem",
@@ -69,8 +90,9 @@ export type TransferOutcome<T, P> =
   | { readonly ok: false; readonly problem: P };
 
 /**
- * What {@link uploadFiles} and {@link downloadItem} need from a view. `I` is
- * an item in its tree, `S` what a file's bytes are read from, `P` a problem.
+ * What {@link uploadFiles}, {@link uploadFolders} and {@link downloadItem}
+ * need from a view. `I` is an item in its tree, `S` what a file's bytes are
+ * read from, `P` a problem.
  */
 export interface TransferEndpoint<I, S, P> {
   /** Starts each log line, as `SAS Content` or `SAS Server`. */
@@ -89,6 +111,23 @@ export interface TransferEndpoint<I, S, P> {
     bytes: Uint8Array,
     signal: AbortSignal,
   ): Promise<TransferOutcome<unknown, P>>;
+  /** The names a folder upload cannot send as they are. */
+  readonly uploadRules: UploadRules;
+  /** Whether the server treats `a` and `b` as the same folder name. */
+  sameName(a: string, b: string): boolean;
+  /** The folder already called `name` in `parent`, as {@link sameName}
+   * matches it, or `undefined` when there is none (ADR-0051). */
+  findFolder(
+    parent: I,
+    name: string,
+    signal: AbortSignal,
+  ): Promise<TransferOutcome<I | undefined, P>>;
+  /** Creates a folder called `name` in `parent`. */
+  createFolder(
+    parent: I,
+    name: string,
+    signal: AbortSignal,
+  ): Promise<TransferOutcome<I, P>>;
   planDownload(
     item: I,
     signal: AbortSignal,
@@ -113,6 +152,14 @@ export function contentTransferEndpoint(
   deps: ContentCommandDeps,
   adapter: ContentAdapter,
 ): TransferEndpoint<ContentItem, string, ContentProblem> {
+  // A folder's listing, kept for the one command this endpoint serves, so a
+  // merge lists each folder that was already there once, however many
+  // folders it uploads into it. Folders the upload creates are never listed
+  // (`uploadLocalItems`).
+  const listings = new Map<
+    ContentItem,
+    Promise<ContentResult<readonly ContentItem[]>>
+  >();
   return {
     logLabel: "SAS Content",
     maxUploadBytes: MAX_TRANSFER_BYTES,
@@ -124,6 +171,30 @@ export function contentTransferEndpoint(
     nameOf: (item) => item.name,
     createFile: (folder, name, bytes, signal) =>
       adapter.createFile(folder, name, signal, bytes),
+    // Only `/` is known to be refused, and no local name holds it. SAS
+    // Content's other name limits were not probed (phase-16.md, "Not
+    // probed").
+    uploadRules: { nameObjection: () => undefined },
+    sameName: sameNameIgnoringCase,
+    findFolder: async (parent, name, signal) => {
+      let pending = listings.get(parent);
+      if (pending === undefined) {
+        pending = adapter.getChildItems(parent, signal);
+        listings.set(parent, pending);
+      }
+      const listing = await pending;
+      if (!listing.ok) return listing;
+      return {
+        ok: true,
+        value: findExistingFolder(listing.value, name, {
+          isFolder: isContainer,
+          nameOf: (item) => item.name,
+          sameName: sameNameIgnoringCase,
+        }),
+      };
+    },
+    createFolder: (parent, name, signal) =>
+      adapter.createFolder(parent, name, signal),
     planDownload: (item, signal) => planDownload(adapter, item, signal),
     readFile: async (href, signal) => {
       const result = await adapter.downloadFileContent(href, signal);
@@ -163,6 +234,19 @@ export async function upload(
     return;
   }
   await uploadFiles(contentTransferEndpoint(deps, adapter), folder);
+}
+
+/** "Upload Folders…" on a SAS Content folder. */
+export async function uploadFolder(
+  deps: ContentCommandDeps,
+  folder: ContentItem | undefined,
+): Promise<void> {
+  const adapter = deps.adapter();
+  if (adapter === undefined || folder === undefined) {
+    reportNoTarget(adapter);
+    return;
+  }
+  await uploadFolders(contentTransferEndpoint(deps, adapter), folder);
 }
 
 /** "Download…" on a SAS Content file or folder. */
@@ -227,9 +311,7 @@ export async function uploadFiles<I, S, P>(
           cancelled = true;
           return;
         }
-        // `Uri.path` is already decoded (only `toString()` percent-encodes),
-        // so this is the name as it is spelled on disk.
-        const name = uri.path.slice(uri.path.lastIndexOf("/") + 1);
+        const name = localName(uri);
         progress.report({
           message: vscode.l10n.t(
             "{0} ({1} of {2})",
@@ -240,47 +322,20 @@ export async function uploadFiles<I, S, P>(
           increment: 100 / picked.length,
         });
 
-        let bytes: Uint8Array;
-        try {
-          // `stat` first, so a file far over the limit is never read into
-          // memory at all; the length is checked again after the read in case
-          // the file grew in between.
-          const stat = await vscode.workspace.fs.stat(uri);
-          if (stat.size > endpoint.maxUploadBytes) {
-            fail(name, endpoint.uploadTooLarge, `${String(stat.size)} bytes`);
-            continue;
-          }
-          bytes = await vscode.workspace.fs.readFile(uri);
-        } catch (error) {
-          fail(
-            name,
-            vscode.l10n.t("It could not be read from this computer."),
-            String(error),
-          );
-          continue;
-        }
-        if (bytes.byteLength > endpoint.maxUploadBytes) {
-          fail(
-            name,
-            endpoint.uploadTooLarge,
-            `${String(bytes.byteLength)} bytes`,
-          );
-          continue;
-        }
-
-        const result = await endpoint.createFile(folder, name, bytes, signal);
-        if (result.ok) {
-          uploaded += 1;
-        } else if (aborted(signal)) {
+        const sent = await sendFile(
+          endpoint,
+          folder,
+          uri,
+          name,
+          name,
+          signal,
+          fail,
+        );
+        if (sent === "cancelled") {
           cancelled = true;
           return;
-        } else {
-          fail(
-            name,
-            endpoint.problemMessage(result.problem),
-            endpoint.describeProblem(result.problem),
-          );
         }
+        if (sent === "sent") uploaded += 1;
       }
     },
   );
@@ -353,6 +408,381 @@ export async function uploadFiles<I, S, P>(
     );
   }
   void vscode.window.showErrorMessage(message);
+}
+
+/** A local item's name as it is spelled on disk. `Uri.path` is already
+ * decoded (only `toString()` percent-encodes). */
+function localName(uri: vscode.Uri): string {
+  return uri.path.slice(uri.path.lastIndexOf("/") + 1);
+}
+
+/**
+ * Reads `uri` and creates it as `name` in `folder`. A failure is passed to
+ * `fail` under `label` (the name, or for a folder upload the path from the
+ * target down). `"cancelled"` when the create was aborted by Cancel.
+ */
+async function sendFile<I, S, P>(
+  endpoint: TransferEndpoint<I, S, P>,
+  folder: I,
+  uri: vscode.Uri,
+  name: string,
+  label: string,
+  signal: AbortSignal,
+  fail: (name: string, message: string, technical: string) => void,
+): Promise<"sent" | "failed" | "cancelled"> {
+  let bytes: Uint8Array;
+  try {
+    // `stat` first, so a file far over the limit is never read into
+    // memory at all; the length is checked again after the read in case
+    // the file grew in between.
+    const stat = await vscode.workspace.fs.stat(uri);
+    if (stat.size > endpoint.maxUploadBytes) {
+      fail(label, endpoint.uploadTooLarge, `${String(stat.size)} bytes`);
+      return "failed";
+    }
+    bytes = await vscode.workspace.fs.readFile(uri);
+  } catch (error) {
+    fail(
+      label,
+      vscode.l10n.t("It could not be read from this computer."),
+      String(error),
+    );
+    return "failed";
+  }
+  if (bytes.byteLength > endpoint.maxUploadBytes) {
+    fail(label, endpoint.uploadTooLarge, `${String(bytes.byteLength)} bytes`);
+    return "failed";
+  }
+
+  const result = await endpoint.createFile(folder, name, bytes, signal);
+  if (result.ok) return "sent";
+  if (aborted(signal)) return "cancelled";
+  fail(
+    label,
+    endpoint.problemMessage(result.problem),
+    endpoint.describeProblem(result.problem),
+  );
+  return "failed";
+}
+
+/** What a `vscode.FileType` is to an upload. A link is a `link` unless
+ * `follow`, when it is what it points at. */
+function kindOfType(type: vscode.FileType, follow: boolean): LocalKind {
+  if (!follow && (type & vscode.FileType.SymbolicLink) !== 0) return "link";
+  if ((type & vscode.FileType.Directory) !== 0) return "folder";
+  if ((type & vscode.FileType.File) !== 0) return "file";
+  return "other";
+}
+
+/** The local disk as `src/content/upload.ts` reads it, through
+ * `vscode.workspace.fs`, so a remote workspace's files are read where they
+ * live. */
+const localDisk: LocalTree<vscode.Uri> = {
+  nameOf: localName,
+  kindOf: async (uri) => {
+    const kind = kindOfType((await vscode.workspace.fs.stat(uri)).type, true);
+    // Following the link has already resolved it, so `link` cannot come back.
+    return kind === "link" ? "other" : kind;
+  },
+  list: async (folder) =>
+    (await vscode.workspace.fs.readDirectory(folder)).map(([name, type]) => ({
+      name,
+      kind: kindOfType(type, false),
+      entry: vscode.Uri.joinPath(folder, name),
+    })),
+};
+
+/**
+ * Picks one or more local folders and uploads each, with everything inside
+ * it, into `folder` (16b).
+ */
+export async function uploadFolders<I, S, P>(
+  endpoint: TransferEndpoint<I, S, P>,
+  folder: I,
+): Promise<void> {
+  const picked = await vscode.window.showOpenDialog({
+    title: vscode.l10n.t('Upload folders to "{0}"', endpoint.nameOf(folder)),
+    openLabel: vscode.l10n.t("Upload"),
+    canSelectFiles: false,
+    canSelectFolders: true,
+    canSelectMany: true,
+  });
+  if (picked === undefined || picked.length === 0) return;
+  await uploadLocalItems(endpoint, folder, picked);
+}
+
+/** A placed folder: where it is in the target, and whether this upload
+ * created it, in which case it holds nothing this upload did not put there
+ * and need not be listed. */
+interface Placed<I> {
+  readonly item: I;
+  readonly isNew: boolean;
+}
+
+/**
+ * Uploads local files and folders into `target`: plans them
+ * (`planTreeUpload`), asks first above {@link UPLOAD_CONFIRM_THRESHOLD}
+ * files, then creates each folder — or merges into one already there of
+ * that name, as {@link TransferEndpoint.sameName} matches it (ADR-0051) —
+ * and sends each file into its folder.
+ *
+ * A folder that cannot be created or found fails, and nothing below it is
+ * sent; its files count toward the total but not as uploaded, and the log
+ * names each. Every other file is attempted, as {@link uploadFiles} does.
+ */
+export async function uploadLocalItems<I, S, P>(
+  endpoint: TransferEndpoint<I, S, P>,
+  target: I,
+  roots: readonly vscode.Uri[],
+): Promise<void> {
+  const targetName = endpoint.nameOf(target);
+  const plan = await withTransferProgress(
+    vscode.l10n.t('Reading what to upload to "{0}"', targetName),
+    (_progress, signal) =>
+      planTreeUpload(localDisk, roots, endpoint.uploadRules, signal),
+  );
+  if (plan === undefined) {
+    void vscode.window.showInformationMessage(
+      vscode.l10n.t('Upload to "{0}" cancelled.', targetName),
+    );
+    return;
+  }
+
+  const total = plan.files.length;
+  if (total > UPLOAD_CONFIRM_THRESHOLD) {
+    const go = vscode.l10n.t("Upload");
+    const answer = await vscode.window.showWarningMessage(
+      vscode.l10n.t('Upload {0} files to "{1}"?', String(total), targetName),
+      {
+        modal: true,
+        detail: vscode.l10n.t(
+          "A folder that is already there is added to. A file that is already there is not replaced.",
+        ),
+      },
+      go,
+    );
+    if (answer !== go) return;
+  }
+
+  for (const skip of plan.skipped) {
+    endpoint.log.warn(
+      vscode.l10n.t(
+        '{0}: "{1}" was not uploaded: {2}',
+        endpoint.logLabel,
+        skip.path.join("/"),
+        describeUploadSkip(skip.reason),
+      ),
+    );
+  }
+  const skipped = plan.skipped.length;
+
+  const failures: Failure[] = [];
+  let uploaded = 0;
+  // Set inside the progress callback, which the compiler does not follow.
+  let cancelled = false as boolean;
+  const fail = (name: string, message: string, technical: string): void => {
+    failures.push({ name, message });
+    endpoint.log.error(
+      vscode.l10n.t(
+        '{0}: upload of "{1}" failed: {2}',
+        endpoint.logLabel,
+        name,
+        technical,
+      ),
+    );
+  };
+
+  await withTransferProgress(
+    vscode.l10n.t('Uploading to "{0}"', targetName),
+    async (progress, signal) => {
+      const placed = new Map<string, Placed<I>>([
+        [pathKey([]), { item: target, isNew: false }],
+      ]);
+      // The folders this upload placed in each folder, so two local names
+      // the server treats as one (`Data` and `data` on SAS Content) land in
+      // the same folder rather than racing to create it. Keyed by the
+      // placed parent itself, not its local path: `Sub` and `SUB` merged
+      // into one folder share one list, so `Sub/x` and `SUB/X` merge too.
+      const placedIn = new Map<Placed<I>, { name: string; at: Placed<I> }[]>();
+
+      for (const path of plan.folders) {
+        if (aborted(signal)) {
+          cancelled = true;
+          return;
+        }
+        const parent = placed.get(pathKey(path.slice(0, -1)));
+        // Its parent failed, and was reported; nothing below it is sent.
+        if (parent === undefined) continue;
+        const name = path[path.length - 1] ?? "";
+        progress.report({
+          message: vscode.l10n.t("Creating {0}", path.join("/")),
+        });
+        const siblings = placedIn.get(parent) ?? [];
+        let here = siblings.find((s) => endpoint.sameName(s.name, name))?.at;
+        if (here === undefined && !parent.isNew) {
+          const found = await endpoint.findFolder(parent.item, name, signal);
+          if (!found.ok) {
+            if (aborted(signal)) {
+              cancelled = true;
+              return;
+            }
+            fail(
+              path.join("/"),
+              endpoint.problemMessage(found.problem),
+              endpoint.describeProblem(found.problem),
+            );
+            continue;
+          }
+          if (found.value !== undefined) {
+            here = { item: found.value, isNew: false };
+          }
+        }
+        if (here === undefined) {
+          const made = await endpoint.createFolder(parent.item, name, signal);
+          if (!made.ok) {
+            if (aborted(signal)) {
+              cancelled = true;
+              return;
+            }
+            fail(
+              path.join("/"),
+              endpoint.problemMessage(made.problem),
+              endpoint.describeProblem(made.problem),
+            );
+            continue;
+          }
+          here = { item: made.value, isNew: true };
+        }
+        placed.set(pathKey(path), here);
+        siblings.push({ name, at: here });
+        placedIn.set(parent, siblings);
+      }
+
+      for (const [index, file] of plan.files.entries()) {
+        if (aborted(signal)) {
+          cancelled = true;
+          return;
+        }
+        const label = file.path.join("/");
+        progress.report({
+          message: vscode.l10n.t(
+            "{0} ({1} of {2})",
+            label,
+            String(index + 1),
+            String(total),
+          ),
+          increment: 100 / total,
+        });
+        const parent = placed.get(pathKey(file.path.slice(0, -1)));
+        if (parent === undefined) {
+          endpoint.log.warn(
+            vscode.l10n.t(
+              '{0}: "{1}" was not uploaded: its folder could not be created',
+              endpoint.logLabel,
+              label,
+            ),
+          );
+          continue;
+        }
+        const sent = await sendFile(
+          endpoint,
+          parent.item,
+          file.source,
+          file.path[file.path.length - 1] ?? "",
+          label,
+          signal,
+          fail,
+        );
+        if (sent === "cancelled") {
+          cancelled = true;
+          return;
+        }
+        if (sent === "sent") uploaded += 1;
+      }
+    },
+  );
+
+  endpoint.refresh(target);
+
+  if (cancelled) {
+    let message: string;
+    if (total <= 1) {
+      message = vscode.l10n.t('Upload to "{0}" cancelled.', targetName);
+    } else if (failures.length === 0) {
+      message = vscode.l10n.t(
+        'Upload to "{0}" cancelled. {1} of {2} files were uploaded.',
+        targetName,
+        String(uploaded),
+        String(total),
+      );
+    } else {
+      message = vscode.l10n.t(
+        'Upload to "{0}" cancelled. {1} of {2} files were uploaded, and {3} could not be. See the Python on Viya log for details.',
+        targetName,
+        String(uploaded),
+        String(total),
+        String(failures.length),
+      );
+    }
+    void vscode.window.showInformationMessage(withLeftOut(message, skipped));
+    return;
+  }
+
+  const first = failures[0];
+  if (first === undefined && plan.folders.length === 0 && total === 0) {
+    // Everything chosen was left out, so nothing at all was sent.
+    void vscode.window.showErrorMessage(
+      withLeftOut(
+        vscode.l10n.t('Nothing was uploaded to "{0}".', targetName),
+        skipped,
+      ),
+    );
+    return;
+  }
+  if (first === undefined) {
+    let summary: string;
+    if (total === 0) {
+      summary = vscode.l10n.t(
+        'Uploaded to "{0}". There were no files, so only folders were added.',
+        targetName,
+      );
+    } else if (uploaded === 1) {
+      summary = vscode.l10n.t('Uploaded 1 file to "{0}".', targetName);
+    } else {
+      summary = vscode.l10n.t(
+        'Uploaded {0} files to "{1}".',
+        String(uploaded),
+        targetName,
+      );
+    }
+    void vscode.window.showInformationMessage(withLeftOut(summary, skipped));
+    return;
+  }
+  let message: string;
+  if (failures.length === 1 && total <= 1 && uploaded === 0) {
+    message = vscode.l10n.t(
+      'Could not upload "{0}". {1}',
+      first.name,
+      first.message,
+    );
+  } else if (failures.length === 1) {
+    message = vscode.l10n.t(
+      'Uploaded {0} of {1} files to "{2}". Could not upload "{3}". {4}',
+      String(uploaded),
+      String(total),
+      targetName,
+      first.name,
+      first.message,
+    );
+  } else {
+    message = vscode.l10n.t(
+      'Uploaded {0} of {1} files to "{2}". The rest could not be uploaded. See the Python on Viya log for details.',
+      String(uploaded),
+      String(total),
+      targetName,
+    );
+  }
+  void vscode.window.showErrorMessage(withLeftOut(message, skipped));
 }
 
 /**
@@ -721,6 +1151,27 @@ export function withLeftOut(message: string, skipped: number): string {
         message,
         String(skipped),
       );
+}
+
+function describeUploadSkip(reason: UploadSkipReason): string {
+  switch (reason) {
+    case "symbolic-link":
+      return vscode.l10n.t(
+        "it is a symbolic link, and an upload does not follow links inside a folder",
+      );
+    case "not-a-file":
+      return vscode.l10n.t("it is neither a file nor a folder");
+    case "unreadable":
+      return vscode.l10n.t("it could not be read on this computer");
+    case "name-too-long":
+      return vscode.l10n.t(
+        "its name is longer than the 255 bytes the SAS server allows",
+      );
+    case "name-trailing-space":
+      return vscode.l10n.t(
+        "its name ends in a space, which the SAS server would drop",
+      );
+  }
 }
 
 function describeSkip(reason: SkipReason): string {

@@ -1,0 +1,115 @@
+<!-- Copyright © 2026, Sean Ford and the Python on Viya contributors -->
+<!-- SPDX-License-Identifier: Apache-2.0 -->
+
+# Manual test pass — Phase 16 (Folder transfer in both directions)
+
+See [`setup.md`](setup.md) for pre-flight/activation and the tagging legend.
+
+Add numbered items here (`16.1`, `16.2`, …) as slices land, the same way
+every other phase file did.
+
+## 16b — Upload Folders...
+
+See `docs/phases/phase-16.md`'s 16b entry and
+[ADR-0051](../../adr/0051-folder-upload-merges-into-an-existing-folder.md).
+
+Every item uploads from `docs/dev/manual-tests/fixtures/phase-16/16b/`.
+`upload_demo/` holds three files in four folders:
+
+```text
+upload_demo/
+  readme.txt
+  data/
+    a.csv
+    nested/
+      deep/
+        b.py
+```
+
+### One-time setup
+
+1. Build a `.vsix` from this branch, install it (**Extensions → … →
+   Install from VSIX**), then **Reload Window**.
+2. Connect to your Viya profile, and check the connection succeeds.
+3. In **SAS Content**, under **My Folder**, create a folder called
+   `p16_scratch`. Every SAS Content item uploads into it.
+4. In **SAS Server**, find a folder you can write to. Every SAS Server item
+   uploads into it; the items call it **the server folder**. `/tmp` works
+   on most deployments; the root and your home folder may be read-only.
+5. **View → Output**, pick **Python on Viya**, and leave it open. If an
+   item doesn't do what it says, copy this channel into the report.
+
+**Clean up when done:** delete `p16_scratch` from SAS Content, and the
+`upload_demo` and `Upload_Demo` folders and the `big_upload` folder from
+the server folder. Run `node docs/dev/manual-tests/fixtures/phase-16/make-big.mjs --remove`
+if you made `big_upload`.
+
+### Items
+
+- [x] **16.1** **The menus.** Right-click `p16_scratch` in **SAS Content**,
+      then the server folder in **SAS Server**. Both menus show **Upload
+      Files...**, **Upload Folders...** and **Download...**, in that order,
+      in one group. Right-click a file in either view: **Upload Folders...**
+      is not there.
+- [x] **16.2** **A new tree in SAS Content.** Right-click `p16_scratch` →
+      **Upload Folders...**. The picker picks folders only and allows
+      several. Pick `upload_demo` and click **Upload**.
+  1. A notification shows progress, then: _Uploaded 3 files to
+     "p16_scratch"._
+  2. Expand `p16_scratch`: `upload_demo` holds `readme.txt` and `data`,
+     `data` holds `a.csv` and `nested`, and `nested/deep` holds `b.py`.
+  3. Open `b.py`: it reads `print("deep")`.
+- [x] **16.3** **Uploading again merges, and replaces nothing.** Repeat 16.2
+      exactly.
+  1. The message is an error: _Uploaded 0 of 3 files to "p16_scratch". The
+     rest could not be uploaded. See the Python on Viya log for details._
+  2. `p16_scratch` still holds one `upload_demo`, not two, and nothing
+     inside it has changed.
+  3. The log has three lines starting `SAS Content: upload of
+     "upload_demo/...`, each saying the file already exists.
+- [x] **16.4** **A partial re-run finishes the job.** In SAS Content, delete
+      `p16_scratch/upload_demo/data/nested`. Upload `upload_demo` into
+      `p16_scratch` again.
+  1. The message: _Uploaded 1 of 3 files to "p16_scratch". The rest could
+     not be uploaded. See the Python on Viya log for details._
+  2. `data/nested/deep/b.py` is back. The log names `readme.txt` and
+     `a.csv` as already there.
+- [x] **16.5** **SAS Content merges ignoring case.** Rename
+      `p16_scratch/upload_demo` to `UPLOAD_DEMO`. Upload `upload_demo` into
+      `p16_scratch` again.
+  1. `p16_scratch` holds only `UPLOAD_DEMO`; no `upload_demo` was created.
+  2. The message counts 0 of 3 uploaded, as in 16.3.
+- [x] **16.6** **A new tree on the SAS server.** Right-click the server
+      folder → **Upload Folders...**, pick `upload_demo`.
+  1. _Uploaded 3 files to "…"_, naming the server folder.
+  2. The tree matches 16.2's.
+- [x] **16.7** **The SAS server merges exactly.** Repeat 16.6: the message
+      counts 0 of 3, and there is still one `upload_demo`. Then rename
+      `upload_demo` on the server to `Upload_Demo` and upload again.
+  1. _Uploaded 3 files to "…"._
+  2. The server folder now holds both `Upload_Demo` and a new
+     `upload_demo`: the server's names are case-sensitive (Finding 16.1).
+- [x] **16.8** **A file in the way of a folder.** Delete `upload_demo` from
+      the server folder. Right-click the server folder → **New File...**,
+      name it `upload_demo`. Upload `upload_demo` again.
+  1. The message: _Uploaded 0 of 3 files to "…". Could not upload
+     "upload_demo". …_ followed by the server's "already exists" sentence.
+  2. Nothing else was created. The log has one `SAS Server: upload of
+     "upload_demo" failed` line and three warnings saying each file was not
+     uploaded because its folder could not be created.
+  3. Delete the file `upload_demo`.
+- [x] **16.9** **A large folder asks first.** Run
+      `node docs/dev/manual-tests/fixtures/phase-16/make-big.mjs`. It prints
+      `made 16b/big_upload with 501 files`. Upload `big_upload` into the
+      server folder.
+  1. A modal asks: _Upload 501 files to "…"?_, with **Upload** and
+     **Cancel**. Click **Cancel**: nothing is created, and no message
+     follows.
+  2. Upload again and click **Upload**. While it runs, click **Cancel** on
+     the progress notification. It stops within a file or two, and says
+     _Upload to "…" cancelled. N of 501 files were uploaded._ The server's
+     `big_upload` holds N files.
+- [x] **16.10** **Several folders at once.** In the picker, select both
+      `upload_demo` and `big_upload` (Ctrl-click) and upload them into
+      `p16_scratch` after deleting what 16.2–16.5 left there. Confirm the
+      modal. Both folders arrive, and the message counts 504 files.

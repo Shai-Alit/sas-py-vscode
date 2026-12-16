@@ -10,6 +10,15 @@ called out under **Changed** with a migration note.
 
 ## [Unreleased]
 
+### Added
+
+- **Upload Folders...** in the SAS Content and SAS Server views. Right-click
+  a folder and pick one or more folders on your computer: each is copied
+  with everything inside it, subfolders included. A folder already there
+  of the same name is added to, and a file already there is never
+  replaced, so running an interrupted upload again fills in what is
+  missing. You are asked before more than 500 files are sent.
+
 ## [0.1.9] - 2026-12-08
 
 ### Fixed

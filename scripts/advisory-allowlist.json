@@ -106,7 +106,21 @@
     "lockfile entries were moved to 11.0.10: no override and no entry here.",
     "GHSA-C6WH-W8C3-CV3G (glob <= 14.0.5, moderate) is fixed only in 14.0.6,",
     "outside every parent's range, the same as the two glob entries already",
-    "carried, so it is added below with the same expiry."
+    "carried, so it is added below with the same expiry.",
+    "",
+    "On 2026-12-16 the 16b PR (#278) supply-chain job found four new moderate",
+    "dev-tree advisories. GHSA-RFGR-CJWV-66J6 (semver ReDoS in range parsing) is",
+    "fixed in 7.8.6 and 5.7.3, inside every parent's range (^7 throughout, and",
+    "parse-semver's ^5.1.0), so the two semver lockfile entries were moved to",
+    "those versions by hand: no override and no entry here. (`npm update semver`",
+    "also pruned @docsearch/js's nested React entries, so it was not used.) The",
+    "three css-what advisories, GHSA-2XP8-P559-R942, GHSA-4X64-245J-54H4 and",
+    "GHSA-9J36-46C5-8QFF, are fixed only in 8.1.0, and css-what 7+ is ESM-only,",
+    "while both parents (css-select 5, and cheerio-select 2.1.0, its latest) ask",
+    "for ^6.1.0 and load it with require(). Overriding a major outside the",
+    "declared range, and from CommonJS to ESM, under the packaging tool is the",
+    "risk the braces and glob entries already weighed and declined, so all three",
+    "are carried below."
   ],
   "allowed": [
     {
@@ -132,6 +146,21 @@
     {
       "id": "GHSA-C6WH-W8C3-CV3G",
       "why": "glob <= 14.0.5: an absolute `ignore` pattern is silently skipped when the `root` or `cwd` path contains braces. Same dev-only parents as GHSA-3G3M-2FJR-6PW4 (mocha, c8's test-exclude, @vscode/vsce, @vscode/l10n-dev). They walk this repository's own files with its own patterns, and a skipped ignore could only make a tool include more of the repository's own files; it guards nothing. Fixed only in 14.0.6+, outside the parents' ^10 and ^13 ranges. Re-check when mocha or @vscode/vsce moves to glob 14.",
+      "expires": "2027-03-01"
+    },
+    {
+      "id": "GHSA-2XP8-P559-R942",
+      "why": "css-what < 8.1.0: a deeply nested selector overflows the parser's call stack (denial of service). Reached only through @vscode/vsce's cheerio (cheerio-select) and @vscode/l10n-dev's node-html-parser (css-select), in the dev tree. Both parse selectors written into those tools' own code, not ones from this repository or its users, so no crafted selector reaches the parser. Fixed only in 8.1.0; css-what 7+ is ESM-only and both parents declare ^6.1.0 and require() it. Re-check when cheerio-select or css-select moves to css-what 8.",
+      "expires": "2027-03-01"
+    },
+    {
+      "id": "GHSA-4X64-245J-54H4",
+      "why": "css-what < 8.1.0: raw CSS delimiters in a selector are accepted and re-emitted (CSS injection in a consumer that splices the output into a stylesheet). Same dev-only parents as GHSA-2XP8-P559-R942. Neither tool builds a stylesheet from css-what's output; they only match selectors against HTML at package or localisation time. Fixed only in 8.1.0, outside the parents' ^6.1.0 range.",
+      "expires": "2027-03-01"
+    },
+    {
+      "id": "GHSA-9J36-46C5-8QFF",
+      "why": "css-what < 8.1.0: serialising a deeply nested selector AST exhausts the call stack (denial of service). Same dev-only parents as GHSA-2XP8-P559-R942, whose selectors are the tools' own, never untrusted input. Fixed only in 8.1.0, outside the parents' ^6.1.0 range.",
       "expires": "2027-03-01"
     }
   ]

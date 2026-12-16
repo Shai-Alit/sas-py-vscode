@@ -271,6 +271,15 @@ is saved and checks for it, and it resets **P** to `120` before 15.5;
 15.5 starts by checking **P** is `120`. Both passed on re-run, the same
 day, so 15.1–15.8 all pass.
 
+**Merged** 2026-12-16 as
+[PR #282](https://github.com/Shai-Alit/sas-py-vscode/pull/282), squash
+`c68df17`, after `main` (16b) was merged in, `npm run verify` green on
+the merged tree (2,533 unit tests; coverage 97/96.47/96.5/97). Neither AI
+reviewer raised a finding. 15b was the whole phase: keep-alive (B) stays
+an unbuilt fallback for a site that applies less than it is asked for.
+**Phase 15 is complete**; the between-phase housekeeping
+(`HOUSEKEEPING.md`) is next.
+
 ---
 
 ## Probe findings

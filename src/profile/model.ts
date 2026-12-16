@@ -19,6 +19,10 @@
  * difference lives. See docs/adr/0007-connection-profile-storage.md.
  */
 
+import {
+  isIdleTimeoutMinutes,
+  MAX_IDLE_TIMEOUT_MINUTES,
+} from "../compute/idleTimeout";
 import { isFileNavigationRoot, type FileNavigationRoot } from "../server/path";
 
 /**
@@ -61,6 +65,15 @@ export interface ViyaProfile {
   endpoint: string;
   /** Compute context name. Optional here; it acquires meaning in Phase 2. */
   context?: string;
+  /**
+   * Minutes a session this profile starts may sit idle before SAS Viya ends
+   * it, 0 to 480 (Phase 15). Wins over the
+   * `pythonOnViya.session.idleTimeoutMinutes` setting; `0` keeps the
+   * deployment's own timeout for this profile even when the setting asks for
+   * more. Absent, the setting applies. Applied when a session is *created*;
+   * a reattached session keeps its own.
+   */
+  idleTimeoutMinutes?: number;
   /**
    * OAuth client id. Optional, and nothing reads it yet.
    *
@@ -414,6 +427,17 @@ function readProfile(name: string, raw: unknown): Result<ViyaProfile> {
   if (typeof raw.clientId === "string" && raw.clientId.trim() !== "") {
     profile.clientId = raw.clientId.trim();
   }
+  // Strict, like `readSessionSetup`: it decides how long a SAS process is
+  // held on the server, so a value that cannot be read must not degrade
+  // into "connect without it" unannounced.
+  if (raw.idleTimeoutMinutes !== undefined) {
+    if (!isIdleTimeoutMinutes(raw.idleTimeoutMinutes)) {
+      return fail(
+        `idleTimeoutMinutes must be a whole number from 0 to ${String(MAX_IDLE_TIMEOUT_MINUTES)}`,
+      );
+    }
+    profile.idleTimeoutMinutes = raw.idleTimeoutMinutes;
+  }
 
   const setup = readSessionSetup(raw);
   if (!setup.ok) return setup;
@@ -648,6 +672,8 @@ export function createProfile(input: {
   endpoint: string;
   context?: string | undefined;
   clientId?: string | undefined;
+  /** Already validated by the caller; `undefined` leaves it absent. */
+  idleTimeoutMinutes?: number | undefined;
 }): ViyaProfile {
   const profile: ViyaProfile = {
     version: CURRENT_PROFILE_VERSION,
@@ -659,6 +685,9 @@ export function createProfile(input: {
   }
   if (input.clientId !== undefined && input.clientId.trim() !== "") {
     profile.clientId = input.clientId.trim();
+  }
+  if (input.idleTimeoutMinutes !== undefined) {
+    profile.idleTimeoutMinutes = input.idleTimeoutMinutes;
   }
   return profile;
 }

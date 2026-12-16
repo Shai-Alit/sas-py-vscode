@@ -14,11 +14,20 @@ called out under **Changed** with a migration note.
 
 - **A longer idle timeout for your sessions.** A SAS Viya session left idle
   ends after about fifteen minutes, and your Python variables go with it.
-  The new `pythonOnViya.session.idleTimeoutMinutes` setting sets how many
-  minutes it may sit idle, up to 480 (eight hours), for example `120` to
-  survive a meeting. No administrator role is needed. `0`, the default,
-  keeps your deployment's own timeout. The Python on Viya log says what
-  the server applied.
+  Run **Python on Viya: Set Session Idle Timeout** to set how many minutes
+  it may sit idle, up to 480 (eight hours), for example `120` to survive a
+  meeting. Set it for one connection profile or for all of them (the
+  `pythonOnViya.session.idleTimeoutMinutes` setting); a profile's own
+  value wins. No administrator role is needed. Add and Edit Connection
+  Profile ask for it too, and the "session ended" message names the
+  command. The Python on Viya log says what the server applied.
+
+### Fixed
+
+- **Saving a connection profile no longer deletes one with a mistake in
+  it.** A profile the extension skips, for a typo in `settings.json`, was
+  removed from the file the next time any profile was added, edited,
+  renamed or deleted. It now stays as you wrote it, so you can fix it.
 
 ## [0.1.9] - 2026-12-08
 

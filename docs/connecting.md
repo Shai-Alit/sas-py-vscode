@@ -66,14 +66,24 @@ That is Viya's default, and your administrator may have changed it.
 When that happens, your Python state is gone: the next connect opens a fresh
 interpreter with nothing in it. There is no warning beforehand.
 
-To keep a session longer, set **`pythonOnViya.session.idleTimeoutMinutes`**
-to the minutes it may sit idle, up to 480 (eight hours). `120`, for instance,
-lets a session survive a two-hour meeting. The extension asks Viya for that
-timeout when it starts a session, and no administrator role is needed. The
-setting applies to the next session started, so run **Disconnect** and connect
-again to use it now. `0`, the default, keeps the deployment's own timeout. The
-**Python on Viya** log says what the server applied. If it applied less than
-you asked for, the log says so.
+To keep a session longer, run **Python on Viya: Set Session Idle Timeout**
+(it is also in the Commands view). It asks whether the timeout is for the
+active connection profile or for all of them, then for the minutes a session
+may sit idle, up to 480 (eight hours). `120`, for instance, lets a session
+survive a two-hour meeting. The extension asks Viya for that timeout when it
+starts a session, and no administrator role is needed.
+
+A profile's own timeout wins. The one for all profiles, the
+`pythonOnViya.session.idleTimeoutMinutes` setting, covers every profile without
+its own. `0` keeps the deployment's own timeout; an empty answer clears the
+value. **Add Connection Profile** and **Edit Connection Profile** ask for a
+profile's timeout too.
+
+The timeout applies to the next session started, so the command offers to
+**Disconnect** for you. Disconnecting ends the current session and its Python
+variables; the next run starts a new one. The **Python on Viya** log says what the server applied
+and whether it came from the profile or the setting. If the server applied less
+than you asked for, the log says so.
 
 Ask only for what you need: an idle session still holds a SAS process and its
 memory on the server.

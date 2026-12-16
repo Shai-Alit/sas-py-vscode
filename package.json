@@ -105,6 +105,11 @@
         "category": "%extension.category%"
       },
       {
+        "command": "pythonOnViya.setSessionIdleTimeout",
+        "title": "%command.setSessionIdleTimeout.title%",
+        "category": "%extension.category%"
+      },
+      {
         "command": "pythonOnViya.signIn",
         "title": "%command.signIn.title%",
         "category": "%extension.category%",
@@ -838,6 +843,12 @@
               "context": {
                 "type": "string",
                 "markdownDescription": "%configuration.profile.context.description%"
+              },
+              "idleTimeoutMinutes": {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 480,
+                "markdownDescription": "%configuration.profile.idleTimeoutMinutes.description%"
               },
               "clientId": {
                 "type": "string",

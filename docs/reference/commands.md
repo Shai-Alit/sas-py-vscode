@@ -20,6 +20,7 @@ under their category.
 | Delete Connection Profile | `Python on Viya: Delete Connection Profile` | `pythonOnViya.deleteProfile` | — |
 | Switch Connection Profile | `Python on Viya: Switch Connection Profile` | `pythonOnViya.switchProfile` | — |
 | Import Connection Profiles from the SAS Extension | `Python on Viya: Import Connection Profiles from the SAS Extension` | `pythonOnViya.importProfiles` | — |
+| Set Session Idle Timeout | `Python on Viya: Set Session Idle Timeout` | `pythonOnViya.setSessionIdleTimeout` | — |
 | Sign In | `Python on Viya: Sign In` | `pythonOnViya.signIn` | — |
 | Sign Out | `Python on Viya: Sign Out` | `pythonOnViya.signOut` | — |
 | Connect to SAS Viya | `Python on Viya: Connect to SAS Viya` | `pythonOnViya.connect` | — |

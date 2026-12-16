@@ -68,8 +68,8 @@ Palette. Nothing runs on save, and nothing runs in the background. See
 Your Python state lives in the Viya compute session, not in the editor, and
 reopening the same folder reattaches to that same session rather than
 starting a fresh one. What does end it: about fifteen minutes of the session
-sitting idle (Viya's own timeout, which
-`pythonOnViya.session.idleTimeoutMinutes` lengthens), or running
+sitting idle (Viya's own timeout, which **Python on Viya: Set Session Idle
+Timeout** lengthens), or running
 **Disconnect**. See
 [Connecting to Viya](connecting.md#sessions-end-on-their-own).
 

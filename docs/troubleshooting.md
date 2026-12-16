@@ -100,13 +100,15 @@ the extension says nothing rather than reporting an outage you caused.
 
 ## Running Python
 
-**"The SAS Viya session ended. Connect again and re-run."** The session was
+**"The SAS Viya session ended. Connect again and re-run. If it ended after
+sitting idle, Python on Viya: Set Session Idle Timeout keeps sessions
+longer."** The session was
 reaped — Viya reaps an idle compute session after about fifteen minutes, which
 is Viya's timeout and your administrator may have changed it — or an
 administrator ended it, or, rarely, its container ran out of memory (see *A run
 building a very large figure* below). Your Python state is gone with it. The
 next run reconnects and starts a fresh interpreter for you. To make sessions
-last longer when idle, see
+last longer when idle, run **Python on Viya: Set Session Idle Timeout**; see
 [Sessions end on their own](connecting.md#sessions-end-on-their-own).
 
 **A run fails saying a fileref already exists.** Seen right after a window

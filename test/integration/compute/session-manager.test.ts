@@ -69,6 +69,9 @@ function profile(init?: Partial<ViyaProfile>): ViyaProfile {
     ...(init?.pythonStartup === undefined
       ? {}
       : { pythonStartup: init.pythonStartup }),
+    ...(init?.idleTimeoutMinutes === undefined
+      ? {}
+      : { idleTimeoutMinutes: init.idleTimeoutMinutes }),
   };
 }
 
@@ -1741,7 +1744,7 @@ describe("compute session manager", () => {
 
   // Phase 15: pythonOnViya.session.idleTimeoutMinutes reaches the create
   // request, and the log says what the server applied (Findings 15.4, 15.5).
-  describe("idle timeout setting", () => {
+  describe("idle timeout (profile and setting)", () => {
     function createAttributes(scripted: Deployment): unknown {
       const request = scripted.requests.find(
         (r) => r.link.rel === "createSession",
@@ -1759,6 +1762,7 @@ describe("compute session manager", () => {
       setting: unknown,
       echoed: number | null,
       readBack?: ComputeResult<ComputeResponse>,
+      profileMinutes?: number,
     ): Promise<{
       scripted: Deployment;
       lines: { level: string; message: string }[];
@@ -1770,7 +1774,14 @@ describe("compute session manager", () => {
       });
       const recorded = recordingLog("session manager idle timeout");
       const { manager } = harness({
-        profiles: profileSource(profile({ context: CONTEXT })),
+        profiles: profileSource(
+          profile({
+            context: CONTEXT,
+            ...(profileMinutes === undefined
+              ? {}
+              : { idleTimeoutMinutes: profileMinutes }),
+          }),
+        ),
         client: scripted.client,
         log: recorded.channel,
         deps: { idleTimeoutMinutes: () => setting },
@@ -1812,6 +1823,49 @@ describe("compute session manager", () => {
       const logged = idleLines(lines);
       assert.deepEqual(levels(logged), ["info"]);
       assert.match(text(logged), /120 minutes/);
+      assert.match(text(logged), /pythonOnViya\.session\.idleTimeoutMinutes/);
+    });
+
+    it("uses the profile's value over the setting's, and names the profile", async () => {
+      const { scripted, lines } = await connectWith(120, 3600, undefined, 60);
+
+      assert.deepEqual(createAttributes(scripted), {
+        sessionInactiveTimeout: 3600,
+      });
+      const logged = idleLines(lines);
+      assert.deepEqual(levels(logged), ["info"]);
+      assert.match(text(logged), /60 minutes/);
+      assert.match(
+        text(logged),
+        new RegExp(`connection profile "${PROFILE_NAME}"`),
+      );
+    });
+
+    it("lets a profile's 0 keep the deployment's own, and does not read the setting", async () => {
+      let read = false;
+      const scripted = deployment({
+        contexts: ok(contextsBody()),
+        createSession: ok(sessionBody(), 201),
+      });
+      const recorded = recordingLog("session manager idle timeout profile 0");
+      const { manager } = harness({
+        profiles: profileSource(
+          profile({ context: CONTEXT, idleTimeoutMinutes: 0 }),
+        ),
+        client: scripted.client,
+        log: recorded.channel,
+        deps: {
+          idleTimeoutMinutes: () => {
+            read = true;
+            return 120;
+          },
+        },
+      });
+
+      assert.ok(await manager.connect(), "connecting produced no session");
+      assert.equal(read, false);
+      assert.deepEqual(createAttributes(scripted), {});
+      assert.deepEqual(idleLines(recorded.lines), []);
     });
 
     it("trusts the read-back over the create response when they differ", async () => {
@@ -1825,7 +1879,7 @@ describe("compute session manager", () => {
       const logged = idleLines(lines);
       assert.deepEqual(levels(logged), ["warn"]);
       assert.match(text(logged), /120 minutes/);
-      assert.match(text(logged), /900 seconds/);
+      assert.match(text(logged), /reports 15 minutes/);
     });
 
     it("warns when the session reports more than was asked for, too", async () => {
@@ -1837,7 +1891,7 @@ describe("compute session manager", () => {
 
       const logged = idleLines(lines);
       assert.deepEqual(levels(logged), ["warn"]);
-      assert.match(text(logged), /9000 seconds/);
+      assert.match(text(logged), /reports 150 minutes/);
     });
 
     it("warns when the session reports no timeout at all", async () => {
@@ -1890,6 +1944,7 @@ describe("compute session manager", () => {
       assert.deepEqual(levels(logged), ["warn"]);
       assert.match(text(logged), /480 minutes/);
       assert.match(text(logged), /idleTimeoutMinutes/);
+      assert.match(text(logged), /Set Session Idle Timeout/);
     });
 
     it("refuses a bad hand-edited value, says so, and sends nothing", async () => {

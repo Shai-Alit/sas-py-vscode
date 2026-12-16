@@ -92,9 +92,10 @@ import {
 } from "./client";
 import { listContexts, resolveContext } from "./contexts";
 import {
-  idleTimeoutSeconds,
+  type IdleTimeoutSource,
   isRefusedIdleTimeout,
   MAX_IDLE_TIMEOUT_MINUTES,
+  resolveIdleTimeout,
 } from "./idleTimeout";
 import { followLogPage, type LogLine, readSessionLogPage } from "./job";
 import { localiseComputeProblem } from "./messages";
@@ -234,9 +235,12 @@ export interface ComputeSessionDeps {
   /** Defaults to `vscode.window.showErrorMessage`. */
   report?: ((message: string) => void) | undefined;
   /**
-   * Defaults to reading `pythonOnViya.session.idleTimeoutMinutes`. Read once
-   * per new session, so a changed value applies to the next session created;
-   * a reattached session keeps the timeout it was created with.
+   * Defaults to reading `pythonOnViya.session.idleTimeoutMinutes`, the
+   * timeout for every profile that sets none of its own. Read once per new
+   * session, and only when the profile sets no `idleTimeoutMinutes` (the
+   * profile wins, Sean 2026-12-16), so a changed value applies to the next
+   * session created; a reattached session keeps the timeout it was created
+   * with.
    */
   idleTimeoutMinutes?: (() => unknown) | undefined;
 }
@@ -267,6 +271,19 @@ const STARTUP_LOG_PAGE_LIMIT = 1000;
 
 /** Pages of a session's log read after a startup error, at most. */
 const MAX_STARTUP_LOG_PAGES = 10;
+
+/**
+ * Names where a session's idle timeout came from, for the log: the profile
+ * by name, or the setting by its id, so a user knows which one to change.
+ */
+function idleSourceLabel(
+  source: IdleTimeoutSource | undefined,
+  profileName: string,
+): string {
+  return source === "profile"
+    ? vscode.l10n.t('connection profile "{0}"', profileName)
+    : "pythonOnViya.session.idleTimeoutMinutes";
+}
 
 /** {@link ComputeSessionDeps.idleTimeoutMinutes}'s default. */
 function readIdleTimeoutSetting(): unknown {
@@ -774,20 +791,24 @@ export class ComputeSessionManager implements vscode.Disposable {
       );
     }
 
-    const idleMinutes = (
-      this.deps.idleTimeoutMinutes ?? readIdleTimeoutSetting
-    )();
-    const idleSeconds = idleTimeoutSeconds(idleMinutes);
-    if (isRefusedIdleTimeout(idleMinutes)) {
+    // The profile's own value wins; the setting is read only without one.
+    // The profile's was validated when the profile was read (`model.ts`).
+    const settingMinutes =
+      profile.idleTimeoutMinutes === undefined
+        ? (this.deps.idleTimeoutMinutes ?? readIdleTimeoutSetting)()
+        : undefined;
+    if (isRefusedIdleTimeout(settingMinutes)) {
       this.log.warn(
         vscode.l10n.t(
           "pythonOnViya.session.idleTimeoutMinutes is {0}, not a whole number from 0 to {1}, so the server's own idle timeout applies.",
           // JSON, so a string "120" shows its quotes and an object its shape.
-          JSON.stringify(idleMinutes),
+          JSON.stringify(settingMinutes),
           MAX_IDLE_TIMEOUT_MINUTES,
         ),
       );
     }
+    const idle = resolveIdleTimeout(profile.idleTimeoutMinutes, settingMinutes);
+    const idleSeconds = idle.seconds;
 
     const created = await createSession(client, resolved.value, {
       options: buildSessionOptions(SESSION_OPTIONS, profile.sasOptions),
@@ -796,14 +817,16 @@ export class ComputeSessionManager implements vscode.Disposable {
       signal,
     });
     if (!created.ok) {
-      // Only 60 s and 7200 s were probed (Findings 15.4, 15.5). A site that
-      // refuses a value would fail here with the service's own error, which
-      // does not name the setting, so the log does.
+      // No deployment has refused a value from 1 to 480 minutes (Findings
+      // 15.4, 15.5, 15.9), but one that did would fail here with the
+      // service's own error, which names neither where the value came from
+      // nor the command that changes it, so the log does.
       if (idleSeconds !== undefined) {
         this.log.warn(
           vscode.l10n.t(
-            "This session was asked for an idle timeout of {0} minutes (pythonOnViya.session.idleTimeoutMinutes). If the error says the request was refused, set a lower value, or 0 for the deployment's own timeout.",
+            "This session was asked for an idle timeout of {0} minutes ({1}). If the error says the request was refused, run Python on Viya: Set Session Idle Timeout and choose a lower value, or 0 for the deployment's own timeout.",
             idleSeconds / 60,
+            idleSourceLabel(idle.source, active.name),
           ),
         );
       }
@@ -847,7 +870,13 @@ export class ComputeSessionManager implements vscode.Disposable {
       ),
     );
     if (idleSeconds !== undefined) {
-      await this.logIdleTimeout(client, settled.value, idleSeconds, signal);
+      await this.logIdleTimeout(
+        client,
+        settled.value,
+        idleSeconds,
+        idleSourceLabel(idle.source, active.name),
+        signal,
+      );
     }
     return await this.hold(
       active,
@@ -1030,6 +1059,7 @@ export class ComputeSessionManager implements vscode.Disposable {
     client: ComputeClient,
     session: ComputeSession,
     requestedSeconds: number,
+    source: string,
     signal: AbortSignal,
   ): Promise<void> {
     let reportedSeconds = session.inactiveTimeoutSeconds;
@@ -1050,27 +1080,32 @@ export class ComputeSessionManager implements vscode.Disposable {
       );
     }
 
+    // Minutes throughout, like the setting: the wire's seconds never reach
+    // the user. A server value that is not a whole minute keeps one decimal.
     const minutes = requestedSeconds / 60;
     if (reportedSeconds === requestedSeconds) {
       this.log.info(
         vscode.l10n.t(
-          "This session may sit idle for {0} minutes before SAS Viya ends it (pythonOnViya.session.idleTimeoutMinutes).",
+          "This session may sit idle for {0} minutes before SAS Viya ends it ({1}).",
           minutes,
+          source,
         ),
       );
     } else if (reportedSeconds === undefined) {
       this.log.warn(
         vscode.l10n.t(
-          "Asked SAS Viya for an idle timeout of {0} minutes, but the session does not report one, so it is unknown when an idle session ends.",
+          "Asked SAS Viya for an idle timeout of {0} minutes ({1}), but the session does not report one, so it is unknown when an idle session ends.",
           minutes,
+          source,
         ),
       );
     } else {
       this.log.warn(
         vscode.l10n.t(
-          "Asked SAS Viya for an idle timeout of {0} minutes, but the session reports {1} seconds. The server's value applies.",
+          "Asked SAS Viya for an idle timeout of {0} minutes ({1}), but the session reports {2} minutes. The server's value applies.",
           minutes,
-          reportedSeconds,
+          source,
+          Number((reportedSeconds / 60).toFixed(1)),
         ),
       );
     }

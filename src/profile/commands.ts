@@ -22,6 +22,12 @@
 import { randomUUID } from "node:crypto";
 import * as vscode from "vscode";
 
+import {
+  isIdleTimeoutMinutes,
+  levelInForce,
+  MAX_IDLE_TIMEOUT_MINUTES,
+  parseIdleTimeoutInput,
+} from "../compute/idleTimeout";
 import { setContextKey } from "../contextKeys";
 
 import {
@@ -69,8 +75,14 @@ export function registerProfileCommands(
     vscode.commands.registerCommand("pythonOnViya.importProfiles", () =>
       importProfiles(store, log),
     ),
+    vscode.commands.registerCommand("pythonOnViya.setSessionIdleTimeout", () =>
+      setSessionIdleTimeout(store, log),
+    ),
   );
 }
+
+/** The setting {@link setSessionIdleTimeout} writes for "all profiles". */
+const IDLE_TIMEOUT_SETTING = "session.idleTimeoutMinutes";
 
 /* -------------------------------------------------------------------------- */
 /* Prompts                                                                    */
@@ -155,6 +167,39 @@ async function askOptional(
 }
 
 /**
+ * Asks for a profile's idle timeout in minutes (Phase 15). `undefined` is
+ * Escape; `{ minutes: undefined }` is a blank answer, meaning "no value of
+ * its own: the Idle Timeout Minutes setting applies".
+ */
+async function askProfileIdleTimeout(
+  current?: number,
+): Promise<{ minutes: number | undefined } | undefined> {
+  const text = await askValidated({
+    prompt: vscode.l10n.t(
+      "Idle timeout in minutes (optional — 1 to {0}; 0 keeps the deployment's own; empty uses the Idle Timeout Minutes setting)",
+      MAX_IDLE_TIMEOUT_MINUTES,
+    ),
+    placeHolder: vscode.l10n.t("120"),
+    value: current === undefined ? undefined : String(current),
+    validate: validateIdleTimeoutInput,
+  });
+  if (text === undefined) return undefined;
+  const parsed = parseIdleTimeoutInput(text);
+  // `validate` already refused anything else; this only satisfies the type.
+  return parsed.ok ? { minutes: parsed.minutes } : undefined;
+}
+
+/** The input box's refusal for an idle timeout that is not 0 to the maximum. */
+function validateIdleTimeoutInput(input: string): string | undefined {
+  return parseIdleTimeoutInput(input).ok
+    ? undefined
+    : vscode.l10n.t(
+        "Enter a whole number of minutes from 0 to {0}, or leave it empty.",
+        MAX_IDLE_TIMEOUT_MINUTES,
+      );
+}
+
+/**
  * Collects the client secret, masked.
  *
  * `password: true` is the whole point of this function existing separately.
@@ -211,6 +256,10 @@ async function addProfile(
   );
   if (computeContext === undefined) return;
 
+  // Next to the context, because the timeout goes with it (Sean, 2026-12-16).
+  const idleTimeout = await askProfileIdleTimeout();
+  if (idleTimeout === undefined) return;
+
   const clientId = await askOptional(
     // Naming the version is the difference between a prompt someone can act on
     // and one they have to guess at. "The default" means nothing to a user on
@@ -228,6 +277,7 @@ async function addProfile(
     endpoint,
     context: computeContext,
     clientId,
+    idleTimeoutMinutes: idleTimeout.minutes,
   });
 
   if (profile.clientId !== undefined) {
@@ -275,6 +325,9 @@ async function editProfile(
   );
   if (computeContext === undefined) return;
 
+  const idleTimeout = await askProfileIdleTimeout(existing.idleTimeoutMinutes);
+  if (idleTimeout === undefined) return;
+
   const clientId = await askOptional(
     vscode.l10n.t(
       "OAuth client ID (optional — leave empty on Viya 4 2022.11 and later)",
@@ -290,6 +343,7 @@ async function editProfile(
       endpoint,
       context: computeContext,
       clientId,
+      idleTimeoutMinutes: idleTimeout.minutes,
     }),
     // Not asked for here — they are edited in settings.json — so carried over,
     // or an edit of the endpoint would silently drop the profile's session setup.
@@ -338,6 +392,157 @@ async function editProfile(
   if (name !== originalName) await store.rename(originalName, name);
   await store.upsert(name, updated);
   log.info(vscode.l10n.t('Updated connection profile "{0}".', name));
+}
+
+/**
+ * Python on Viya: Set Session Idle Timeout (Phase 15). Sets the idle timeout
+ * for the active connection profile, or the setting every profile without
+ * its own uses, then offers to disconnect, since only a new session picks it
+ * up. The profile's value wins over the setting.
+ */
+async function setSessionIdleTimeout(
+  store: ProfileStore,
+  log: vscode.LogOutputChannel,
+): Promise<void> {
+  const settings = vscode.workspace.getConfiguration("pythonOnViya");
+  const settingNow = settings.get<unknown>(IDLE_TIMEOUT_SETTING);
+  const active = store.active();
+  // What a session would be asked for: a hand-edited value the session
+  // manager refuses reads as the deployment's own, as it behaves.
+  const describe = (minutes: unknown): string =>
+    isIdleTimeoutMinutes(minutes) && minutes > 0
+      ? vscode.l10n.t("now {0} minutes", minutes)
+      : vscode.l10n.t("now the deployment's own");
+
+  type Scope = vscode.QuickPickItem & { scope: "profile" | "setting" };
+  const items: Scope[] = [];
+  if (active !== undefined) {
+    items.push({
+      scope: "profile",
+      label: vscode.l10n.t('Connection profile "{0}"', active.name),
+      description:
+        active.profile.idleTimeoutMinutes === undefined
+          ? vscode.l10n.t("now uses the setting")
+          : describe(active.profile.idleTimeoutMinutes),
+      detail: vscode.l10n.t(
+        "This profile only. Wins over the setting for all profiles.",
+      ),
+    });
+  }
+  items.push({
+    scope: "setting",
+    label: vscode.l10n.t("All connection profiles"),
+    description: describe(settingNow),
+    detail: vscode.l10n.t(
+      "The Idle Timeout Minutes setting, for every profile without its own.",
+    ),
+  });
+
+  const picked = await vscode.window.showQuickPick(items, {
+    title: vscode.l10n.t("Set Session Idle Timeout"),
+    placeHolder: vscode.l10n.t("Set the idle timeout for…"),
+  });
+  if (picked === undefined) return;
+
+  const forProfile = picked.scope === "profile" && active !== undefined;
+  const current = forProfile
+    ? active.profile.idleTimeoutMinutes
+    : typeof settingNow === "number"
+      ? settingNow
+      : undefined;
+  const text = await askValidated({
+    prompt: forProfile
+      ? vscode.l10n.t(
+          "Idle timeout in minutes for this profile: 1 to {0}; 0 keeps the deployment's own; empty uses the setting",
+          MAX_IDLE_TIMEOUT_MINUTES,
+        )
+      : vscode.l10n.t(
+          "Idle timeout in minutes for every profile without its own: 1 to {0}; 0 or empty keeps the deployment's own",
+          MAX_IDLE_TIMEOUT_MINUTES,
+        ),
+    placeHolder: vscode.l10n.t("120"),
+    value: current === undefined ? undefined : String(current),
+    validate: validateIdleTimeoutInput,
+  });
+  if (text === undefined) return;
+  const parsed = parseIdleTimeoutInput(text);
+  if (!parsed.ok) return;
+
+  if (forProfile) {
+    // Re-read: the prompts wait on the user (`ignoreFocusOut`), and saving
+    // the copy taken before them would undo an edit made meanwhile, or bring
+    // back a profile renamed or deleted meanwhile.
+    const latest = store.get(active.name);
+    if (latest === undefined) {
+      void vscode.window.showWarningMessage(
+        vscode.l10n.t(
+          'Connection profile "{0}" no longer exists, so nothing was saved.',
+          active.name,
+        ),
+      );
+      return;
+    }
+    const updated: ViyaProfile = { ...latest };
+    if (parsed.minutes === undefined) delete updated.idleTimeoutMinutes;
+    else updated.idleTimeoutMinutes = parsed.minutes;
+    await store.upsert(active.name, updated);
+    log.info(
+      parsed.minutes === undefined
+        ? vscode.l10n.t(
+            'Connection profile "{0}" now uses the Idle Timeout Minutes setting.',
+            active.name,
+          )
+        : parsed.minutes === 0
+          ? vscode.l10n.t(
+              'Connection profile "{0}" now keeps the deployment\'s own idle timeout.',
+              active.name,
+            )
+          : vscode.l10n.t(
+              'Connection profile "{0}" now asks for an idle timeout of {1} minutes.',
+              active.name,
+              parsed.minutes,
+            ),
+    );
+  } else {
+    // Written where the value in force lives: a workspace value overrides
+    // the user's, so a user-level write under one would change nothing.
+    // Blank removes that value, which leaves the next level's, or 0.
+    const level = levelInForce(settings.inspect(IDLE_TIMEOUT_SETTING));
+    await settings.update(
+      IDLE_TIMEOUT_SETTING,
+      parsed.minutes,
+      level === "workspaceFolder"
+        ? vscode.ConfigurationTarget.WorkspaceFolder
+        : level === "workspace"
+          ? vscode.ConfigurationTarget.Workspace
+          : vscode.ConfigurationTarget.Global,
+    );
+    log.info(
+      vscode.l10n.t(
+        "pythonOnViya.session.idleTimeoutMinutes is now {0} minutes (0 keeps the deployment's own).",
+        parsed.minutes ?? 0,
+      ),
+    );
+    if (active?.profile.idleTimeoutMinutes !== undefined) {
+      log.info(
+        vscode.l10n.t(
+          'Connection profile "{0}" has its own idle timeout, which wins over this setting.',
+          active.name,
+        ),
+      );
+    }
+  }
+
+  const disconnect = vscode.l10n.t("Disconnect");
+  const choice = await vscode.window.showInformationMessage(
+    vscode.l10n.t(
+      "Saved. It applies to the next session started. To use it now, disconnect: that ends the current session and its Python variables, and the next run starts a new one.",
+    ),
+    disconnect,
+  );
+  if (choice === disconnect) {
+    await vscode.commands.executeCommand("pythonOnViya.disconnect");
+  }
 }
 
 async function deleteProfile(

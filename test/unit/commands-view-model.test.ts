@@ -64,6 +64,7 @@ describe("the Commands view's model", () => {
         "signIn",
         "connect",
         "switchProfile",
+        "setSessionIdleTimeout",
         "addProfile",
       ]);
     });
@@ -77,6 +78,7 @@ describe("the Commands view's model", () => {
       assert.deepEqual(group(roots, "connection"), [
         "connect",
         "switchProfile",
+        "setSessionIdleTimeout",
         "addProfile",
       ]);
     });
@@ -91,6 +93,7 @@ describe("the Commands view's model", () => {
       assert.deepEqual(group(roots, "connection"), [
         "disconnect",
         "switchProfile",
+        "setSessionIdleTimeout",
         "addProfile",
       ]);
     });
@@ -156,7 +159,7 @@ describe("the Commands view's model", () => {
         }),
       ),
     ]);
-    assert.equal(shown.size, 15);
+    assert.equal(shown.size, 16);
     for (const entry of shown) {
       assert.ok(
         contributed.has(commandFor(entry)),

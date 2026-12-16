@@ -65,7 +65,7 @@ export function localiseBackendProblem(problem: BackendProblem): string {
       );
     case "backend-gone":
       return vscode.l10n.t(
-        "The SAS Viya session ended. Connect again and re-run.",
+        "The SAS Viya session ended. Connect again and re-run. If it ended after sitting idle, Python on Viya: Set Session Idle Timeout keeps sessions longer.",
       );
     case "cancelled":
       // Phase 4c, Finding 76: a cancel stops this window's own view of the

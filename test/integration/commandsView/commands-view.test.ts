@@ -122,6 +122,7 @@ describe("the Commands view", () => {
     assert.deepEqual(labels, [
       "Disconnect from SAS Viya",
       "Switch Connection Profile",
+      "Set Session Idle Timeout",
       "Add Connection Profile",
       "Run File",
       "New Interactive Window",
@@ -154,6 +155,7 @@ describe("the Commands view", () => {
         "Sign In",
         "Connect to SAS Viya",
         "Switch Connection Profile",
+        "Set Session Idle Timeout",
         "Add Connection Profile",
       ],
     );

@@ -81,6 +81,17 @@ matter on a site that applies less, and the log already reports that
 case. B stays the fallback if such a site turns up; its interval would be
 anything well under the timeout (Finding 15.6 used 30 s against 60 s).
 
+**Changed the same day (Sean, 2026-12-16, at the first manual pass):** a
+VS Code setting alone was hard to find and sat apart from the context
+choice it goes with. The timeout is now also a connection-profile field,
+`idleTimeoutMinutes` (same 0 to 480). **The profile wins**: its value
+applies, the setting covers profiles without one, and `0` (or nothing
+anywhere) keeps the deployment's own. A command, **Python on Viya: Set
+Session Idle Timeout**, asks "this profile or all profiles", then the
+minutes, saves, and offers **Disconnect**; Add and Edit Connection
+Profile ask for it after the context, the Commands view lists it, and
+the "session ended" message names it.
+
 ### What this phase does not cover
 
 - **SAS Studio and SAS's own VS Code extension.** Neither is this
@@ -91,8 +102,8 @@ anything well under the timeout (Finding 15.6 used 30 s against 60 s).
 - **A site-level cap.** None was found. Values of 1, 120 and 480
   minutes were asked for and accepted (Findings 15.4, 15.5, 15.9);
   whether a deployment can cap or refuse the attribute is unknown. A
-  create refused while a timeout was asked for logs a warning naming the
-  setting (15b).
+  create refused while a timeout was asked for logs a warning naming
+  where the value came from and the command (15b).
 - **SAS Logon's web-session timeout** (`servlet.session.timeout`). Not
   found among the configuration definitions searched; not probed.
 
@@ -115,7 +126,7 @@ anything well under the timeout (Finding 15.6 used 30 s against 60 s).
       untouched one had already been reaped, the kept-alive one was found
       by name and deleted (`204`, then `404`), and none remained.
 - [x] 15b scoped: the decisions above.
-- [ ] 15b built, with its manual-test items (see the 15b entry).
+- [x] 15b built, with its manual-test items (see the 15b entry).
 
 ### 15b — the idle timeout setting, 2026-12-16
 
@@ -184,8 +195,81 @@ asked, reattach, read-back failure).
 maximum: `npm run verify` green
 (2,494 unit tests; coverage 96.97/96.43/96.44/96.97),
 `npm run test:integration` green (755 passing, 10 of them this block),
-`npm run check:docs` green. Manual items 15.1–15.5 added in
-`docs/dev/manual-tests/phase-15.md`, not yet run, so nothing is pushed.
+`npm run check:docs` green. Manual items 15.1–15.5 added; superseded by
+the rework below before any was run.
+
+**Reworked**, 2026-12-16, to the profile field and command (see "Changed
+the same day"):
+
+- `idleTimeoutMinutes` on `ViyaProfile` (`src/profile/model.ts`), read
+  strictly like every other field: a bad value skips the profile with
+  the reason logged. `package.json` gains it in the profile schema and
+  contributes the command.
+- `resolveIdleTimeout` (`src/compute/idleTimeout.ts`) picks the
+  profile's value over the setting; the setting is not read at all when
+  the profile has one. `parseIdleTimeoutInput` backs both input boxes.
+- `ComputeSessionManager` logs where the value came from
+  (`connection profile "P"` or the setting's id), and a refused create
+  names the command.
+- `src/profile/commands.ts`: the command, and the prompt in Add/Edit
+  (prompt order now name, endpoint, context, idle timeout, client id).
+  The Commands view lists it in the connection group;
+  `src/backend/messages.ts`' session-ended message names it.
+- Docs: `connecting.md` rewritten around the command,
+  `connection-profiles.md` documents the field, `troubleshooting.md`
+  quotes the new message, `faq.md` and `CHANGELOG.md` name the command,
+  `docs/reference/` regenerated. Manual items rewritten as 15.1–15.8.
+
+**Tests (rework).** Unit: `resolveIdleTimeout` (profile wins, profile
+`0`, setting fallback, refused), `parseIdleTimeoutInput`, the profile
+schema's maximum, and `readProfiles` accepting and refusing the field.
+Integration: the profile winning over the setting, a profile `0` not
+reading the setting, the source in the log; Edit saving and clearing the
+field; the command setting the profile, setting and clearing the
+setting, and changing nothing when dismissed; the Commands view entries.
+
+**Adversarial self-review of the rework**, 2026-12-16, again by a
+subagent at Sean's request. No blocking findings. Five should-fix, all
+confirmed on inspection and folded in:
+
+- "All profiles" wrote the user's setting even when a workspace or
+  folder value overrides it, so the save changed nothing. It now writes
+  where the value in force lives (`levelInForce`, unit-tested; the
+  integration tier opens no workspace, so not tested there).
+- The profile save wrote back the copy taken before the prompts, undoing
+  an edit made meanwhile or bringing back a deleted profile. It re-reads
+  first and stops if the profile is gone.
+- **Older than this phase:** every `ProfileStore` save dropped profiles
+  that failed validation from `settings.json`, against
+  `connection-profiles.md`'s "a typo stays a typo"; the new strict field
+  made it easy to hit. `write` now keeps those entries as written.
+- The Disconnect offer did not say it ends the session and its
+  variables; the message and `connecting.md` now do.
+- Test gaps: Add's prompt, a blank answer clearing the profile's value
+  while keeping its other fields, no active profile, and the two above.
+
+Nits folded in: the stale "only 60 s and 7200 s were probed" comment,
+the QuickPick describing a value the session manager refuses, the `0`
+log line, and a note when "all profiles" will not reach the active
+profile. Not tested: the Disconnect button running the command.
+
+**Verified** 2026-12-16, after the review's fixes: `npm run verify`
+green (2,507 unit tests; coverage
+96.98/96.44/96.46/96.98), `npm run test:integration` green (768
+passing), `npm run check:docs` green. Manual items 15.1–15.8 are next;
+nothing is pushed.
+
+**Manual pass, 2026-12-16 (Sean).** 15.1–15.3 and 15.6–15.8 passed.
+15.4 and 15.5 were marked failed, but the code behaved as designed: the
+command saves before it offers **Disconnect**, so closing the message
+kept `30` on the profile. The item said "dismiss the message" and never
+said the value is saved either way, so it read as if closing the message
+should cancel. That `30` then decided 15.5 too, because the profile wins.
+Sean confirmed both rules stand: the value is saved, and the profile
+wins. No code changed. Both items were reworded: 15.4 now says the value
+is saved and checks for it, and it resets **P** to `120` before 15.5;
+15.5 starts by checking **P** is `120`. Both passed on re-run, the same
+day, so 15.1–15.8 all pass.
 
 ---
 

@@ -481,6 +481,50 @@ describe("readProfiles: the SAS Server view's root (ADR-0047)", () => {
   });
 });
 
+describe("readProfiles: idleTimeoutMinutes (Phase 15)", () => {
+  const read = (extra: Record<string, unknown>) =>
+    readProfiles({ P: { endpoint: "https://v.example.com", ...extra } });
+
+  it("reads whole minutes from 0 to 480, 0 included", () => {
+    for (const minutes of [0, 1, 120, 480]) {
+      const { profiles, rejected } = read({ idleTimeoutMinutes: minutes });
+      assert.deepEqual(rejected, []);
+      assert.equal(Object.values(profiles).at(0)?.idleTimeoutMinutes, minutes);
+    }
+  });
+
+  it("leaves it absent when unset, so the setting applies", () => {
+    const { profiles } = read({});
+    const profile = Object.values(profiles).at(0) ?? {};
+    assert.equal("idleTimeoutMinutes" in profile, false);
+  });
+
+  it("rejects the profile, naming the field, for a value it cannot use", () => {
+    for (const bad of [-1, 481, 1.5, "120", null, true]) {
+      const { profiles, rejected } = read({ idleTimeoutMinutes: bad });
+      assert.deepEqual(Object.keys(profiles), [], JSON.stringify(bad));
+      assert.match(
+        rejected[0]?.reason ?? "",
+        /idleTimeoutMinutes must be a whole number from 0 to 480/,
+        JSON.stringify(bad),
+      );
+    }
+  });
+
+  it("carries it through createProfile, and leaves it out when undefined", () => {
+    const base = { id: "id-1", endpoint: "https://viya.example.com" };
+    assert.equal(
+      createProfile({ ...base, idleTimeoutMinutes: 0 }).idleTimeoutMinutes,
+      0,
+    );
+    assert.equal(
+      "idleTimeoutMinutes" in
+        createProfile({ ...base, idleTimeoutMinutes: undefined }),
+      false,
+    );
+  });
+});
+
 describe("createProfile and secretKey", () => {
   it("stamps the current version and omits empty optional fields", () => {
     assert.deepEqual(

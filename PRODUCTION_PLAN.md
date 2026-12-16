@@ -1092,6 +1092,13 @@ carries the 1.0.0 version bump.
 > adds features. Three loose ends are carried forward, unscheduled, in
 > `STATUS.md`. See `docs/phases/phase-14.md`'s "14e decided" Runbook entry.
 
+> **Amended 2026-12-16 (Sean's own call): Phase 16 is opened.** A user
+> asked for upload and download to cover files and folders in both
+> directions. Sean added folder upload, multi-select download and drag-in
+> from the OS for SAS Content and the SAS Server view. It runs in parallel
+> with Phase 15. Still no 1.0, and releases stay in preview. See
+> `docs/phases/phase-16.md`.
+
 > **What 1.0 does not require.** The second execution backend does not
 > gate it. That work was all of Phase 13 when this paragraph was written
 > (renumbered from Phase 12 on 2026-09-22 — see the amendment above); since

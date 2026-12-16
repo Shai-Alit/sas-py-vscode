@@ -94,5 +94,6 @@
   "configuration.cas.tokenFileref.patternError": "Use 1 to 8 letters, digits or underscores, not starting with a digit.",
   "configuration.notebook.dataFrameGrid.maxRows.description": "How many rows of a pandas DataFrame a notebook cell shows as a sortable grid, when the DataFrame is the cell's last expression. Sorting applies to the rows shown. `0` shows the DataFrame as an HTML table instead, as Jupyter does. The HTML table stays available through **Change Presentation** on the cell's output.",
   "configuration.notebook.dataFrameGrid.maxColumns.description": "How many columns of a pandas DataFrame a notebook cell shows as a sortable grid, not counting its index. `0` shows the DataFrame as an HTML table instead.",
+  "configuration.session.idleTimeoutMinutes.description": "How many minutes a SAS Viya session may sit idle before SAS Viya ends it, and your Python variables with it. `0` uses your deployment's own timeout, 15 minutes unless your administrator changed it. Applies to sessions started after the change: run **Disconnect** and connect again to apply it now. An idle session keeps a SAS process and its memory on the server, so ask only for what you need. The Python on Viya log says what the server applied.",
   "notebookRenderer.dataFrameGrid.displayName": "Python on Viya DataFrame grid"
 }

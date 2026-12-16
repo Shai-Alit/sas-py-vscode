@@ -45,9 +45,10 @@ resets the idle clock. Both hold on two Viya 4 deployments.
 - **B. Keep alive while the window is open.** A timer reads the
   session's state every few minutes, up to a user-chosen limit, then
   stops and lets the server's own timeout run. This works even where a
-  site refuses or caps the value A asks for. A state read is answered
-  while a job runs (Finding 14.20), so it cannot collide with a run and
-  does not need ADR-0012's one-run-at-a-time rule.
+  site refuses or caps the value A asks for. Finding 14.20 found other
+  reads (`variables`, `getFiles`) answered while a job runs; a state
+  read during a job was not probed, so B would settle that before
+  relying on it to run alongside ADR-0012's one-run-at-a-time rule.
 
 **Requirements (Sean, 2026-12-16, for 15b to confirm or change):**
 
@@ -66,9 +67,19 @@ resets the idle clock. Both hold on two Viya 4 deployments.
   must use the same token refresh as every other request, not a token
   captured at start.
 
-**Open decisions for 15b:** the setting's name, its maximum, whether A
-and B ship together or A alone first, and B's interval (anything well
-under the requested timeout; Finding 15.6 used 30 s against 60 s).
+**Decided for 15b (Sean, 2026-12-16: "build the user configurable
+setting"):** A alone. The setting is
+`pythonOnViya.session.idleTimeoutMinutes`, an integer from 0 to 480
+(eight hours), default `0`, meaning the context's own value. The maximum
+was first 1440 (a day); Sean lowered it to 480 the same day, after
+weighing the risk: a session forgotten in another window or workspace
+holds a SAS process and its memory until it has been idle for the full
+timeout, and 480 still covers a two-hour meeting with room to spare. B
+is not built:
+Finding 15.5 shows the server enforces what A asks for, so B would only
+matter on a site that applies less, and the log already reports that
+case. B stays the fallback if such a site turns up; its interval would be
+anything well under the timeout (Finding 15.6 used 30 s against 60 s).
 
 ### What this phase does not cover
 
@@ -77,8 +88,11 @@ under the requested timeout; Finding 15.6 used 30 s against 60 s).
   (Finding 15.7); a Viya administrator adds `sessionInactiveTimeout` as
   an attribute on each compute context those tools use. SAS Studio's own
   browser-side timeout is a separate setting (Finding 15.2).
-- **A site-level cap.** None was found, and only 7200 and 60 were asked
-  for. Whether a deployment can cap or refuse the attribute is unknown.
+- **A site-level cap.** None was found. Values of 1, 120 and 480
+  minutes were asked for and accepted (Findings 15.4, 15.5, 15.9);
+  whether a deployment can cap or refuse the attribute is unknown. A
+  create refused while a timeout was asked for logs a warning naming the
+  setting (15b).
 - **SAS Logon's web-session timeout** (`servlet.session.timeout`). Not
   found among the configuration definitions searched; not probed.
 
@@ -100,8 +114,78 @@ under the requested timeout; Finding 15.6 used 30 s against 60 s).
       script's trap ran in the wrong shell and missed the 60 s pair; the
       untouched one had already been reaped, the kept-alive one was found
       by name and deleted (`204`, then `404`), and none remained.
-- [ ] 15b scoped: the open decisions above.
-- [ ] 15b built, with its manual-test items.
+- [x] 15b scoped: the decisions above.
+- [ ] 15b built, with its manual-test items (see the 15b entry).
+
+### 15b — the idle timeout setting, 2026-12-16
+
+**Built** on `feat/15a-session-idle-timeout`, which also carries 15a's
+record:
+
+- `src/compute/idleTimeout.ts` (new, no `vscode` import) turns the raw
+  setting into seconds, or `undefined` for `0`, no value, or anything
+  that is not a whole number from 1 to 480. A hand-edited
+  `settings.json` is not bounded by `package.json`, so a bad value must
+  not reach the server.
+- `createSession` (`src/compute/session.ts`) takes
+  `inactiveTimeoutSeconds` and sends it as
+  `attributes.sessionInactiveTimeout`; without it, `attributes` stays
+  `{}` as before.
+- `ComputeSessionManager` reads the setting once per new session,
+  through a new `idleTimeoutMinutes` dependency (default: the workspace
+  setting), so both the Run File and notebook managers get it; the
+  interactive window runs on the notebook manager's session. A refused
+  value is a log warning, shown as JSON so `"120"` keeps its quotes.
+  After the session settles it is read back once (`GET`), and the log
+  says what it reports: an info line when it matches the request, a
+  warning when it reports anything else or nothing. The read-back is
+  used, not the create response, because `waitWhilePending` carries only
+  `state` and `etag` forward, and nothing shows a site that lowers the
+  value would lower it in the create response too; if the read fails,
+  the create response's value is used and the reason goes to the debug
+  log. If the create itself fails while a timeout was asked for, a
+  warning names the setting, since a refused value would otherwise
+  surface only as the service's own error. A reattached session does not
+  read the setting and keeps the timeout it was created with.
+- The maximum, `MAX_IDLE_TIMEOUT_MINUTES` and `package.json`'s
+  `maximum`, lowered from 1440 to 480 after the review (see "Decided for
+  15b"); the value was probed first (Finding 15.9).
+- `package.json` / `package.nls.json` declare the setting;
+  `docs/reference/settings.md` regenerated; `docs/connecting.md`'s
+  "Sessions end on their own" rewritten (its "nothing the extension can
+  do" no longer held), with pointers from `docs/troubleshooting.md` and
+  `docs/faq.md`; `CHANGELOG.md` gains an **Added** entry.
+
+**Tests.** `test/unit/compute-idle-timeout.test.ts` (new): conversion,
+the default, no value, eight refused values, and that the maximum and
+default match `package.json`. `compute-session.test.ts`: the attribute
+in the create body. `session-manager.test.ts` (integration), a new "idle
+timeout setting" block: nothing sent or read back by default; 120 sent
+as 7200 with an info line; the read-back trusted over a create response
+that differs; a warning when the session reports less, more, or
+nothing; the create response used when the read-back fails; a refused
+create naming the setting; a refused `-5`, and a string `"120"`, warned
+and not sent; a reattached session neither reading the setting nor
+logging. Not covered: the default reader against the real
+`getConfiguration`, which every test replaces.
+
+**Adversarial self-review**, 2026-12-16: run by a subagent at Sean's
+request, in place of the hand-over to his own VS Code window; it is the
+only review this slice has had. No blocking findings. Six, all confirmed
+on inspection and folded in: a create refused for an unprobed value did
+not name the setting; the log reported the create response, not a
+read-back, while the docs promised what the server applied; the refused
+value's message garbled non-numbers; manual item 15.4's contrast at `0`
+had about 20 s of slack against the reaper's lag; the Plan's Finding
+14.20 citation said more than 14.20 measured; and test gaps (more than
+asked, reattach, read-back failure).
+
+**Verified** 2026-12-16, after the review's fixes and the 480-minute
+maximum: `npm run verify` green
+(2,494 unit tests; coverage 96.97/96.43/96.44/96.97),
+`npm run test:integration` green (755 passing, 10 of them this block),
+`npm run check:docs` green. Manual items 15.1–15.5 added in
+`docs/dev/manual-tests/phase-15.md`, not yet run, so nothing is pushed.
 
 ---
 
@@ -230,3 +314,18 @@ sign-in. verde's zone reports `accessTokenValidity` 36000 (Finding
 token on some sites, so a keep-alive must refresh like any other
 request. **Not settled:** the second deployment's refresh-token
 lifetime.
+
+### Finding 15.9 — The setting's top value, 480 minutes, is accepted (2026-12-16)
+
+**Observed** (second deployment, ordinary token): `POST
+/compute/contexts/{id}/sessions` with `attributes:
+{"sessionInactiveTimeout": 28800}` (480 minutes): `201`, `state:
+pending`, `28800` in the response; read back once `idle`, still `28800`.
+Deleted (`204`, then `404`).
+
+**What this establishes.** The largest value the setting can send is
+accepted and reported back unchanged by an ordinary user's session, on
+the deployment with the shorter token lifetime. Together with Finding
+15.5 (enforcement), a session asking for 480 minutes lives that long
+idle. **Not settled:** whether it is accepted on verde (only 120 and 1
+minute were asked for there), and any site's cap.

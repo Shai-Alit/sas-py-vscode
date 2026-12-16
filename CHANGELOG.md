@@ -10,6 +10,16 @@ called out under **Changed** with a migration note.
 
 ## [Unreleased]
 
+### Added
+
+- **A longer idle timeout for your sessions.** A SAS Viya session left idle
+  ends after about fifteen minutes, and your Python variables go with it.
+  The new `pythonOnViya.session.idleTimeoutMinutes` setting sets how many
+  minutes it may sit idle, up to 480 (eight hours), for example `120` to
+  survive a meeting. No administrator role is needed. `0`, the default,
+  keeps your deployment's own timeout. The Python on Viya log says what
+  the server applied.
+
 ## [0.1.9] - 2026-12-08
 
 ### Fixed

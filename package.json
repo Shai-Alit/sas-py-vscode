@@ -1003,6 +1003,14 @@
           "maximum": 200,
           "scope": "window",
           "markdownDescription": "%configuration.notebook.dataFrameGrid.maxColumns.description%"
+        },
+        "pythonOnViya.session.idleTimeoutMinutes": {
+          "type": "integer",
+          "default": 0,
+          "minimum": 0,
+          "maximum": 480,
+          "scope": "window",
+          "markdownDescription": "%configuration.session.idleTimeoutMinutes.description%"
         }
       }
     },

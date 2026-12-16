@@ -175,14 +175,18 @@ function cadenceBody(): unknown {
 function sessionBody(init?: {
   state?: string;
   conditionCode?: number;
+  /** `null` leaves the attribute out. Defaults to 900, Finding 18's value. */
+  inactiveTimeout?: number | null;
 }): unknown {
+  const timeout =
+    init?.inactiveTimeout === undefined ? 900 : init.inactiveTimeout;
   return {
     id: SESSION_ID,
     state: init?.state ?? "idle",
     ...(init?.conditionCode === undefined
       ? {}
       : { sessionConditionCode: init.conditionCode }),
-    attributes: { sessionInactiveTimeout: 900 },
+    attributes: timeout === null ? {} : { sessionInactiveTimeout: timeout },
     links: [
       { method: "GET", rel: "self", href: SESSION_PATH },
       { method: "GET", rel: "state", href: `${SESSION_PATH}/state` },
@@ -1733,6 +1737,201 @@ describe("compute session manager", () => {
     // session on exit are contradictory, and a reload is the case the
     // persistence exists for.
     assert.equal(scripted.requests.length, before);
+  });
+
+  // Phase 15: pythonOnViya.session.idleTimeoutMinutes reaches the create
+  // request, and the log says what the server applied (Findings 15.4, 15.5).
+  describe("idle timeout setting", () => {
+    function createAttributes(scripted: Deployment): unknown {
+      const request = scripted.requests.find(
+        (r) => r.link.rel === "createSession",
+      );
+      assert.ok(request, "no createSession request was sent");
+      return (request.body as { attributes: unknown }).attributes;
+    }
+
+    /**
+     * Connects with the setting at `setting`. The create response echoes
+     * `echoed`; the read-back of the settled session answers `readBack`,
+     * which defaults to a session reporting `echoed` too.
+     */
+    async function connectWith(
+      setting: unknown,
+      echoed: number | null,
+      readBack?: ComputeResult<ComputeResponse>,
+    ): Promise<{
+      scripted: Deployment;
+      lines: { level: string; message: string }[];
+    }> {
+      const scripted = deployment({
+        contexts: ok(contextsBody()),
+        createSession: ok(sessionBody({ inactiveTimeout: echoed }), 201),
+        self: readBack ?? ok(sessionBody({ inactiveTimeout: echoed })),
+      });
+      const recorded = recordingLog("session manager idle timeout");
+      const { manager } = harness({
+        profiles: profileSource(profile({ context: CONTEXT })),
+        client: scripted.client,
+        log: recorded.channel,
+        deps: { idleTimeoutMinutes: () => setting },
+      });
+      assert.ok(await manager.connect(), "connecting produced no session");
+      return { scripted, lines: recorded.lines };
+    }
+
+    function idleLines(
+      lines: readonly { level: string; message: string }[],
+    ): { level: string; message: string }[] {
+      return lines.filter(
+        (line) => line.level !== "debug" && /idle/i.test(line.message),
+      );
+    }
+
+    function levels(lines: readonly { level: string }[]): string[] {
+      return lines.map((line) => line.level);
+    }
+
+    function text(lines: readonly { message: string }[]): string {
+      return lines.map((line) => line.message).join("\n");
+    }
+
+    it("sends no timeout by default, reads nothing back, and logs nothing", async () => {
+      const { scripted, lines } = await connectWith(0, 900);
+
+      assert.deepEqual(createAttributes(scripted), {});
+      assert.ok(!scripted.requests.some((r) => r.link.rel === "self"));
+      assert.deepEqual(idleLines(lines), []);
+    });
+
+    it("asks for the setting's minutes in seconds, and logs what was applied", async () => {
+      const { scripted, lines } = await connectWith(120, 7200);
+
+      assert.deepEqual(createAttributes(scripted), {
+        sessionInactiveTimeout: 7200,
+      });
+      const logged = idleLines(lines);
+      assert.deepEqual(levels(logged), ["info"]);
+      assert.match(text(logged), /120 minutes/);
+    });
+
+    it("trusts the read-back over the create response when they differ", async () => {
+      // The create echoes what was asked; the settled session says less.
+      const { lines } = await connectWith(
+        120,
+        7200,
+        ok(sessionBody({ inactiveTimeout: 900 })),
+      );
+
+      const logged = idleLines(lines);
+      assert.deepEqual(levels(logged), ["warn"]);
+      assert.match(text(logged), /120 minutes/);
+      assert.match(text(logged), /900 seconds/);
+    });
+
+    it("warns when the session reports more than was asked for, too", async () => {
+      const { lines } = await connectWith(
+        120,
+        7200,
+        ok(sessionBody({ inactiveTimeout: 9000 })),
+      );
+
+      const logged = idleLines(lines);
+      assert.deepEqual(levels(logged), ["warn"]);
+      assert.match(text(logged), /9000 seconds/);
+    });
+
+    it("warns when the session reports no timeout at all", async () => {
+      const { lines } = await connectWith(
+        120,
+        7200,
+        ok(sessionBody({ inactiveTimeout: null })),
+      );
+
+      const logged = idleLines(lines);
+      assert.deepEqual(levels(logged), ["warn"]);
+      assert.match(text(logged), /does not report one/);
+    });
+
+    it("falls back to the create response when the read-back fails, and still connects", async () => {
+      const { lines } = await connectWith(120, 7200, gone());
+
+      const logged = idleLines(lines);
+      assert.deepEqual(levels(logged), ["info"]);
+      assert.match(text(logged), /120 minutes/);
+      assert.ok(
+        lines.some(
+          (line) =>
+            line.level === "debug" &&
+            line.message.includes("could not read the session back"),
+        ),
+      );
+    });
+
+    it("names the setting in the log when the create is refused", async () => {
+      const scripted = deployment({
+        contexts: ok(contextsBody()),
+        createSession: {
+          ok: false,
+          reason: "the compute service answered HTTP 400",
+          problem: { code: "compute-rejected", error: { status: 400 } },
+        },
+      });
+      const recorded = recordingLog("session manager idle timeout refused");
+      const { manager, shown } = harness({
+        profiles: profileSource(profile({ context: CONTEXT })),
+        client: scripted.client,
+        log: recorded.channel,
+        deps: { idleTimeoutMinutes: () => 480 },
+      });
+
+      assert.equal(await manager.connect(), undefined);
+      assert.equal(shown.errors.length, 1);
+      const logged = idleLines(recorded.lines);
+      assert.deepEqual(levels(logged), ["warn"]);
+      assert.match(text(logged), /480 minutes/);
+      assert.match(text(logged), /idleTimeoutMinutes/);
+    });
+
+    it("refuses a bad hand-edited value, says so, and sends nothing", async () => {
+      const { scripted, lines } = await connectWith(-5, 900);
+
+      assert.deepEqual(createAttributes(scripted), {});
+      const logged = idleLines(lines);
+      assert.deepEqual(levels(logged), ["warn"]);
+      assert.match(text(logged), /is -5,/);
+    });
+
+    it("shows a string value with its quotes, so it does not read as a number", async () => {
+      const { lines } = await connectWith("120", 900);
+
+      assert.match(text(idleLines(lines)), /is "120",/);
+    });
+
+    it("leaves a reattached session alone: no setting read, nothing logged", async () => {
+      let read = false;
+      const scripted = deployment({ self: ok(sessionBody()) });
+      const recorded = recordingLog("session manager idle timeout reattach");
+      const { manager, bindings } = harness({
+        profiles: profileSource(profile({ context: CONTEXT })),
+        client: scripted.client,
+        log: recorded.channel,
+        deps: {
+          idleTimeoutMinutes: () => {
+            read = true;
+            return 120;
+          },
+        },
+      });
+      await bindings.write(PROFILE_ID, { id: SESSION_ID, context: CONTEXT });
+
+      assert.ok(
+        await manager.connect(),
+        "the stored session was not reattached to",
+      );
+      assert.equal(read, false);
+      assert.ok(!scripted.requests.some((r) => r.link.rel === "createSession"));
+      assert.deepEqual(idleLines(recorded.lines), []);
+    });
   });
 
   /**

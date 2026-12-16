@@ -61,13 +61,22 @@ be yes, and a prompt whose answer is always yes is a click, not a question.
 ## Sessions end on their own
 
 An idle compute session is reaped by the deployment after **fifteen minutes**.
-That is Viya's setting, not the extension's, and your administrator may have
-changed it.
+That is Viya's default, and your administrator may have changed it.
 
 When that happens, your Python state is gone: the next connect opens a fresh
-interpreter with nothing in it. There is no warning beforehand, and there is
-nothing the extension can do to prevent it that would not amount to holding a SAS
-process on your deployment all day for the sake of a variable.
+interpreter with nothing in it. There is no warning beforehand.
+
+To keep a session longer, set **`pythonOnViya.session.idleTimeoutMinutes`**
+to the minutes it may sit idle, up to 480 (eight hours). `120`, for instance,
+lets a session survive a two-hour meeting. The extension asks Viya for that
+timeout when it starts a session, and no administrator role is needed. The
+setting applies to the next session started, so run **Disconnect** and connect
+again to use it now. `0`, the default, keeps the deployment's own timeout. The
+**Python on Viya** log says what the server applied. If it applied less than
+you asked for, the log says so.
+
+Ask only for what you need: an idle session still holds a SAS process and its
+memory on the server.
 
 **Python on Viya: Disconnect from SAS Viya** ends the session immediately. Worth
 running when you are finished for the day rather than leaving it to time out,

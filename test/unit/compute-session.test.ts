@@ -351,6 +351,17 @@ describe("createSession", () => {
     });
   });
 
+  it("asks for an idle timeout in the attributes when given one (Finding 15.4)", async () => {
+    const scripted = fake([ok(sessionBody(), { status: 201 })]);
+
+    await createSession(scripted.client, context(), {
+      inactiveTimeoutSeconds: 7200,
+    });
+
+    const body = only(scripted.requests).body as { attributes: unknown };
+    assert.deepEqual(body.attributes, { sessionInactiveTimeout: 7200 });
+  });
+
   it("does not follow the Location header", async () => {
     // The body already carries the links, so a second request for the same
     // representation is a round trip spent on nothing.

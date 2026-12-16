@@ -3428,3 +3428,27 @@ Phase 14.
 The Phase 14 row of `STATUS.md`'s phase index, as it stood before the same checkpoint trimmed it:
 
 > ✅ **done — every slice merged or decided, 2026-11-27–12-07 (opened by Sean from a user request).** 14a scoping and probes written (Findings 14.1–14.10); 14b (Pylance severity override) merged 2026-12-01 ([PR #258](https://github.com/Shai-Alit/sas-py-vscode/pull/258), squash `59788f3`); 14c (Variables view) merged 2026-12-02 ([PR #260](https://github.com/Shai-Alit/sas-py-vscode/pull/260), squash `ef21af6`); 14c-ii (Spyder-style Variables table, ADR-0050, Findings 14.14–14.15) merged 2026-12-03 ([PR #261](https://github.com/Shai-Alit/sas-py-vscode/pull/261), squash `8a8cbf5`); 14c-iii (opening a variable made fast, ADR-0050 amended, Findings 14.16–14.21) merged 2026-12-04 ([PR #262](https://github.com/Shai-Alit/sas-py-vscode/pull/262), squash `513078b`); 14d (libraries trees refreshed after every run, ADR-0027 amended, Finding 14.22) merged 2026-12-07 ([PR #263](https://github.com/Shai-Alit/sas-py-vscode/pull/263), squash `cb4ba09`); 14e (concurrency) decided 2026-12-07: no change, ADR-0012 stands. Housekeeping next.
+
+---
+
+**Phase 15 (Session idle timeout and keep-alive), 15a–15b, 2026-12-16.** Moved here verbatim from `STATUS.md` at the Phase 15 between-phase housekeeping checkpoint, 2026-12-16 (links rebased to this folder).
+
+**Phase 15 (Session idle timeout and keep-alive) is complete, 2026-12-16.**
+Opened by Sean from a customer request: sessions reaped after about
+fifteen minutes idle. 15a traced the report (not this extension: the
+compute service's 900 s default) and probed two Viya 4 deployments, one as
+an ordinary user: a session may ask for its own idle timeout at create,
+the server enforces it, and a state read keeps a session alive (Findings
+15.1–15.8). 15b, a session idle timeout of 0 to 480 minutes (Finding
+15.9) set per connection profile or for all profiles, with the profile
+winning, through **Python on Viya: Set Session Idle Timeout**, merged
+2026-12-16 as [PR #282](https://github.com/Shai-Alit/sas-py-vscode/pull/282),
+squash `c68df17`, with no review findings. Manual items 15.1–15.8 all
+pass (15.4 and 15.5 after a rewording, with no code change). **Phase 15
+is complete.** **Next:** the Phase 15 between-phase housekeeping
+(`HOUSEKEEPING.md`). See
+[`docs/phases/phase-15.md`](phases/phase-15.md).
+
+The Phase 15 row of `STATUS.md`'s phase index, as it stood before the same checkpoint trimmed it:
+
+> ✅ **done, 2026-12-16.** 15a probed and recorded (Findings 15.1–15.8); 15b, the idle timeout per connection profile or for all profiles (0–480 minutes, Finding 15.9) and its **Set Session Idle Timeout** command, merged with 15a as [PR #282](https://github.com/Shai-Alit/sas-py-vscode/pull/282), squash `c68df17`; keep-alive not built (an unbuilt fallback). Between-phase housekeeping next.

@@ -138,7 +138,8 @@ you are told which one.
 Two things to know:
 
 - **They apply to a *new* session only.** The extension reattaches to a session
-  it already has (they live for about 15 minutes when idle), and that session
+  it already has (they live for about 15 minutes when idle, unless you
+  set a longer idle timeout), and that session
   keeps what it started with. After editing either field, run **Python on Viya:
   Disconnect** and connect again.
 - **An autoExec statement that errors does not stop the session.** The

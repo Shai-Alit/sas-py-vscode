@@ -198,7 +198,7 @@ to stop.
 The interpreter's state — imports, variables, the DataFrame you spent four
 minutes building — lives in the compute session, survives a window reload
 (the extension reattaches to the same session), and is reaped after about
-fifteen minutes idle. [Connecting to Viya](connecting.md) covers all of that;
+fifteen minutes idle unless you set a longer idle timeout. [Connecting to Viya](connecting.md) covers all of that;
 it is the same session, whether you reached it through Connect or through a
 run.
 

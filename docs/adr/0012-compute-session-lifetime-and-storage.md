@@ -25,6 +25,19 @@
 > `ComputeSessionManager`'s persisted binding to give a second surface its
 > own reload-reattach entry.
 
+> **Amended 2026-12-16 ([Phase 15](../phases/phase-15.md)), narrowly.**
+> The 900-second reaper below is the compute service's *default*, not a
+> fixed fact: a session may ask for its own `sessionInactiveTimeout` when
+> it is created, no administrator role is needed, and the server enforces
+> it (Findings 15.1, 15.4, 15.5). This extension now asks for one when a
+> connection profile's `idleTimeoutMinutes` or the
+> `pythonOnViya.session.idleTimeoutMinutes` setting says so (0 to 480
+> minutes; `0`, the default, sends nothing). A reattached session keeps
+> the timeout it was created with. Nothing this ADR decided changes: the
+> session is still held per (workspace, profile, surface), its id is still
+> a hint, and an abandoned session is still left to the server's reaper,
+> which now runs at whatever timeout the session was created with.
+
 ## Context
 
 Slice 2a-i built the Compute client: create a session, wait out `pending`, delete

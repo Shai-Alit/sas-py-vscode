@@ -25,6 +25,7 @@ import {
 } from "../../../src/server/serverCommands";
 import { SasServerDragAndDropController } from "../../../src/server/serverDragAndDrop";
 import { SERVER_VIEW_ID } from "../../../src/server/serverExplorer";
+import { extensionId } from "../../helpers/manifest";
 import type { ServerTreeItem } from "../../../src/server/serverTree";
 import type { ServerItem } from "../../../src/server/types";
 
@@ -677,6 +678,66 @@ describe("SAS Server commands (13p-ii)", () => {
       assert.match(holder.info[0] ?? "", /Downloaded 1 file from "data"/);
     });
 
+    it("downloads every selected item once when the clicked one is part of the selection (16c)", async () => {
+      const inner = serverItem("/tmp/data/a.csv", false);
+      const holder = harness((calls) =>
+        fakeAdapter(calls, {
+          getChildren: () =>
+            Promise.resolve({
+              ok: true,
+              value: { items: [inner], truncated: false },
+            }),
+          downloadFile: (item: ServerItem) =>
+            Promise.resolve({
+              ok: true,
+              value: new TextEncoder().encode(item.name),
+            }),
+        }),
+      );
+      holder.pick = [vscode.Uri.file(dir)];
+      // VS Code passes the clicked element and the selection's elements as
+      // the same objects, so the clicked one is found in it by identity.
+      const clicked = node(folder);
+      await withStubs(holder, () =>
+        downloadServerItem(holder.deps, clicked, [
+          node(inner),
+          clicked,
+          node(file),
+          node(serverItem("/tmp/elsewhere.py", false), "profile-2"),
+          { kind: "connectionProblem" },
+        ]),
+      );
+      assert.deepEqual(
+        holder.calls.map((call) => call.method),
+        ["getChildren", "downloadFile", "downloadFile"],
+      );
+      assert.equal(
+        fs.readFileSync(path.join(dir, "data", "a.csv"), "utf8"),
+        "a.csv",
+      );
+      assert.equal(fs.readFileSync(path.join(dir, "x.py"), "utf8"), "x.py");
+      assert.equal(fs.existsSync(path.join(dir, "elsewhere.py")), false);
+      assert.deepEqual(holder.info, ["Downloaded 2 files from 2 items."]);
+    });
+
+    it("downloads only the clicked item when it is not part of the selection (16c)", async () => {
+      const holder = harness((calls) =>
+        fakeAdapter(calls, {
+          downloadFile: () =>
+            Promise.resolve({ ok: true, value: new TextEncoder().encode("x") }),
+        }),
+      );
+      holder.pick = [vscode.Uri.file(dir)];
+      await withStubs(holder, () =>
+        downloadServerItem(holder.deps, node(file), [node(folder)]),
+      );
+      assert.deepEqual(
+        holder.calls.map((call) => call.method),
+        ["downloadFile"],
+      );
+      assert.deepEqual(holder.info, ['Downloaded 1 file from "x.py".']);
+    });
+
     it("refuses a download the context turns off, before the picker", async () => {
       const holder = harness();
       holder.downloadAllowed = false;
@@ -719,6 +780,47 @@ describe("SAS Server commands (13p-ii)", () => {
         /100 MB this extension downloads/,
       );
     });
+  });
+});
+
+describe("Download menus (16c)", () => {
+  function contextEntries(): { command?: string; when?: string }[] {
+    const extension = vscode.extensions.getExtension(extensionId());
+    assert.ok(extension);
+    return (
+      (
+        extension.packageJSON as {
+          contributes?: {
+            menus?: {
+              "view/item/context"?: { command?: string; when?: string }[];
+            };
+          };
+        }
+      ).contributes?.menus?.["view/item/context"] ?? []
+    );
+  }
+
+  it("offers only Download in the SAS Server view while several items are selected", () => {
+    const entries = contextEntries().filter((entry) =>
+      (entry.when ?? "").includes("view == pythonOnViya.serverExplorer"),
+    );
+    assert.ok(entries.length >= 8, "expected the server view's entries");
+    for (const entry of entries) {
+      const download = entry.command === "pythonOnViya.downloadServerItem";
+      assert.equal(
+        (entry.when ?? "").includes("!listMultiSelection"),
+        !download,
+        entry.command ?? "?",
+      );
+    }
+  });
+
+  it("offers SAS Content's Download while several items are selected", () => {
+    const entry = contextEntries().find(
+      (each) => each.command === "pythonOnViya.downloadContentItem",
+    );
+    assert.ok(entry);
+    assert.equal((entry.when ?? "").includes("!listMultiSelection"), false);
   });
 });
 

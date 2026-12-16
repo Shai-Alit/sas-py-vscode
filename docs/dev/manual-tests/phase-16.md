@@ -113,3 +113,61 @@ if you made `big_upload`.
       `upload_demo` and `big_upload` (Ctrl-click) and upload them into
       `p16_scratch` after deleting what 16.2–16.5 left there. Confirm the
       modal. Both folders arrive, and the message counts 504 files.
+
+## 16c — Download several items
+
+See `docs/phases/phase-16.md`'s 16c entry. Every item downloads into a
+fresh, empty local folder, called **the local folder** below; make a new
+one for each item (for example `p16c_1`, `p16c_2`, … on your desktop).
+
+### Setup
+
+1. Build a `.vsix` from this branch, install it, **Reload Window**, and
+   connect.
+2. In **SAS Content**, create `p16_scratch` under **My Folder** if it is
+   not there, and upload `docs/dev/manual-tests/fixtures/phase-16/16b/upload_demo`
+   into it with **Upload Folders...** (16b). Upload the same folder into
+   **the server folder** (16b's setup step 4) too.
+3. **View → Output → Python on Viya**, left open.
+
+**Clean up when done:** delete `p16_scratch` from SAS Content, `upload_demo`
+from the server folder, and the local folders.
+
+### Items
+
+- [x] **16.11** **The SAS Server menus with several selected.** In **SAS
+      Server**, expand `upload_demo`, Ctrl-click `readme.txt` and `data`,
+      and right-click one of them. The menu offers **Download...** and
+      nothing that changes files: no New, Upload, Rename, Delete or Copy
+      Path. Right-click a single item with nothing else selected: the full
+      menu is back.
+- [x] **16.12** **Several items from SAS Content.** Expand
+      `p16_scratch/upload_demo`, select `readme.txt` and `data`, right-click
+      → **Download...**. The picker's title reads _Download 2 items_. Pick
+      the local folder.
+  1. _Downloaded 2 files from 2 items._ with **Show in Folder**, which
+     opens the local folder with `readme.txt` selected.
+  2. The local folder holds `readme.txt` and `data/a.csv`.
+- [x] **16.13** **One question before replacing several.** Repeat 16.12
+      into the same local folder.
+  1. One modal: _"readme.txt" and 1 more already exist in the folder you
+     chose. Replace them?_ Click **Cancel**: nothing changes, and no
+     message follows.
+  2. Repeat, click **Replace**: _Downloaded 2 files from 2 items._
+- [x] **16.14** **An item inside a selected folder comes with it.** Expand
+      `upload_demo/data`, select `upload_demo` and `data/a.csv`, download
+      into a new local folder.
+  1. _Downloaded 3 files from "upload_demo"._
+  2. `a.csv` is only at `upload_demo/data/a.csv`, not at the top of the
+     local folder.
+- [x] **16.15** **Several items from the SAS Server.** In **SAS Server**,
+      repeat 16.12 on the server folder's `upload_demo`: same message, same
+      files.
+- [x] **16.16** **Right-click outside the selection.** In **SAS Server**,
+      select `readme.txt` and `data`, then right-click a third item, such
+      as `upload_demo` itself, → **Download...**. The picker's title names
+      only that item, and only it is downloaded.
+- [x] **16.17** **Drag several to move them on the SAS server.** In the
+      server folder's `upload_demo`, create a folder `moved` (**New
+      Folder...**). Select `readme.txt` and `data`, drag them onto `moved`.
+      Both move into it.

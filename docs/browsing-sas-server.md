@@ -86,9 +86,14 @@ its new place.
   in a space. Symbolic links inside a folder are not followed. Above 500
   files, you are asked before anything is sent.
 - **Download...**, on a file or folder: pick a folder on your computer to
-  save it into. A folder comes with everything inside it. If something of
-  the same name is already there, you are asked before files are
-  overwritten.
+  save it into. A folder comes with everything inside it. To download
+  several at once, select them with Ctrl-click or Shift-click (Cmd-click on
+  macOS) and right-click one of them; while several are selected,
+  **Download...** is the only command offered. An item inside a folder you
+  also selected comes with that folder, not separately, and a second
+  selected item with a name already used by another is left out. If
+  something of the same name is already there, you are asked once before
+  files are overwritten.
 
 Each file can be up to 100 MB. A download leaves out anything whose name
 your computer cannot use, any folder more than 32 levels deep, and the

@@ -106,10 +106,15 @@ Right-click an item in the tree for its actions:
 - **Download...** — on any file or folder outside the **Recycle Bin**, and on
   **My Folder**; restore a recycled item first to download it. Pick a folder
   on your computer; the item is saved into it under its own name, and a
-  folder comes with everything below it. If something of that name is
-  already there, you are asked before it is replaced; replacing a folder
-  overwrites the files the download brings and leaves anything else in it
-  alone. Items that are not files, such as data flows, are left out, as is
+  folder comes with everything below it. To download several at once,
+  select them with Ctrl-click or Shift-click (Cmd-click on macOS) and
+  right-click one of them: each is saved into the folder you pick. An item
+  inside a folder you also selected comes with that folder, not separately,
+  and a second selected item with a name already used by another (ignoring
+  upper and lower case) is left out. If something of those names is
+  already there, you are asked once before it is replaced; replacing a
+  folder overwrites the files the download brings and leaves anything else
+  in it alone. Items that are not files, such as data flows, are left out, as is
   anything whose name cannot be a file name on Windows (for example one
   containing `\` or `:`); the message says how many, and the **Python on
   Viya** log says which. Only what this view shows is downloaded, so a

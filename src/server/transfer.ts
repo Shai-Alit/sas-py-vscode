@@ -8,7 +8,7 @@
  *
  * **This module must never import `vscode`.**
  *
- * A folder is keyed by its path. Every listed item is a file or a folder
+ * An item is keyed by its path. Every listed item is a file or a folder
  * (Finding 13.22), so nothing is left out as `not-a-file`. A folder more than
  * {@link MAX_SERVER_DOWNLOAD_DEPTH} names deep is left out as `too-deep`:
  * the listing does not say which folders are symbolic links, so a link back
@@ -18,8 +18,10 @@
 
 import {
   planTreeDownload,
+  planTreeDownloads,
   type DownloadPlan,
   type DownloadTree,
+  type SelectionPlan,
 } from "../content/transfer";
 import { type UploadRules } from "../content/upload";
 import {
@@ -48,7 +50,7 @@ export function serverDownloadTree(
   return {
     nameOf: (item) => item.name,
     isFolder: (item) => item.isDirectory,
-    folderKey: (item) => item.path,
+    itemKey: (item) => item.path,
     // Asked only of an item `isFolder` said no to, and every such item is a
     // file with its own `getFile` link.
     fileSource: (item) => item,
@@ -136,4 +138,13 @@ export async function planServerDownload(
   signal?: AbortSignal,
 ): Promise<ServerResult<DownloadPlan<ServerItem>>> {
   return await planTreeDownload(serverDownloadTree(adapter), item, signal);
+}
+
+/** Plans the download of several chosen items from the SAS server (16c). */
+export async function planServerDownloads(
+  adapter: ServerListingAdapter,
+  items: readonly ServerItem[],
+  signal?: AbortSignal,
+): Promise<ServerResult<SelectionPlan<ServerItem>>> {
+  return await planTreeDownloads(serverDownloadTree(adapter), items, signal);
 }

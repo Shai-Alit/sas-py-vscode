@@ -132,9 +132,14 @@ export function registerServerExplorer(
   const refresh = (): void => {
     provider.refresh();
   };
+  // `canSelectMany` (16c) is for Download, which takes the selection. Every
+  // other command on this view acts on the item clicked only, so its
+  // `package.json` menu entry carries `!listMultiSelection`, as SAS Content's
+  // do. Drag-and-drop move already took several items.
   const view = vscode.window.createTreeView(SERVER_VIEW_ID, {
     treeDataProvider: provider,
     showCollapseAll: true,
+    canSelectMany: true,
     dragAndDropController: new SasServerDragAndDropController({
       currentAdapter,
       refresh,

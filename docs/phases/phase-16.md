@@ -194,7 +194,7 @@ consequences for 16b under "What the probes settled". Finding 13.26 in
 - [x] 16a — scope
 - [x] 16a — probes P1–P3 (Findings 16.1–16.4)
 - [x] 16b — Upload Folders... in both views (merged 2026-12-16, PR #278, squash `76d1e4c`)
-- [ ] 16c — multi-select download in both views
+- [x] 16c — multi-select download in both views
 - [ ] 16d — drag in from the OS
 
 ### 16b — Upload Folders..., 2026-12-16
@@ -289,6 +289,93 @@ Content folder, `Sub/x` and `SUB/X` did not, and the second create got a
 integration test picks `one/Sub` and `two/SUB`, which reaches the same path
 on a file system that ignores case. No manual item changed: the fixtures
 cannot hold two names differing only in case on Windows.
+
+### 16c — Download several items, 2026-12-16
+
+**The open decision, settled.** The SAS Server view now selects several
+items (`canSelectMany: true`). Every other command on it reads only the
+item clicked, so each of its context-menu entries gained
+`!listMultiSelection`, the way SAS Content's have since 6c-ii: while
+several items are selected, **Download...** is the only one offered.
+Drag-and-drop move already took several items (13p-ii), and now can be
+given them. SAS Content's **Download...** lost its `!listMultiSelection`.
+
+**What it does.** **Download...** takes the selection when the item
+right-clicked is part of it, and the clicked item alone when it is not
+(upstream's `treeViewSelections` rule; `selectionOf`). It picks the
+folder, plans every chosen item, asks once before replacing whatever of
+those names is already there, then writes. Planning now comes before the
+Replace question, as 16b's upload plans before its confirmation, so the
+question names only what will be written. A single item asks after its
+listing rather than before it; its messages are unchanged.
+
+- An item inside another chosen folder is written as part of that folder
+  and not reported: it is downloaded. "Inside" means that folder's walk
+  listed it, so one below a folder the walk could not reach (`too-deep`,
+  `listing-truncated`) is downloaded on its own, beside it. An item
+  chosen twice, such as a folder and its favourite, is planned once.
+- A second chosen item whose name another already has (ignoring case) is
+  `duplicate-name`, as two siblings are. The log sentence for that
+  reason now reads "another item downloaded into the same folder has that
+  name", true of both.
+- In a multi-selection, an item the endpoint objects to is left out,
+  logged with its objection, and counted in the summary's left-out
+  number. Chosen alone, it is still refused before the picker. SAS
+  Content's objection now also covers the root, My Favorites, the Recycle
+  Bin and anything in it (`isDownloadable`), which the menu never offered
+  but a multi-selection can include; a recycled item says to restore it.
+
+**The code.**
+
+- `src/content/transfer.ts`: `DownloadTree.folderKey` became `itemKey`,
+  the identity of a file or folder. `planTreeDownloads` plans several
+  items into one `SelectionPlan` (the plan plus `roots`, the names it
+  writes at the top), and `planDownloads` is SAS Content's.
+  `planTreeDownload` is unchanged in behaviour.
+- `src/server/transfer.ts`: `planServerDownloads`.
+- `src/content/contentTransfer.ts`: `downloadItem` became `downloadItems`;
+  `TransferEndpoint.planDownload` takes the chosen items.
+- `src/server/serverCommands.ts`, `src/server/serverExplorer.ts`,
+  `package.json`: the selection, `canSelectMany` and the menus.
+
+**Tests.** `test/unit/content-transfer.test.ts` and
+`test/unit/server-transfer.test.ts` cover the planner: order, an item
+inside a chosen folder whichever comes first, a folder not walked twice,
+an item chosen twice, two of one name, an item its folder's walk left out,
+an unsafe root, and a failed listing. `test/integration/content/transfer.test.ts`
+and `test/integration/server/commands.test.ts` drive both commands with a
+selection: counts and wording for several items (success, no files, one
+and several failures, cancel while planning and while writing), one
+Replace question, the clicked item outside the selection, a recycled item
+left out, nodes from another profile ignored, and the menus' `when`
+clauses. Manual items 16.11–16.17 (`docs/dev/manual-tests/phase-16.md`).
+
+**Not probed.** Nothing here reaches the wire differently: the same
+listings and reads as a single download.
+
+**Adversarial review (fresh subagent, 2026-12-16).** No blocking defects;
+eight findings, each checked by hand. Real, and fixed: with several items,
+a folder that could not be created was blamed on the first item chosen
+(now the summary gives the count and the log names the folder); the
+"could not be checked" branch had no test; the log line for a failed plan
+named the first item rather than the count; SAS Content's command passed a
+selected connection-problem node on as an item (now filtered, as the
+Server command filters); with every selected item refused, only the first
+refusal was said (now each is logged and the toast gives the count); a
+header comment still named `planDownload`. Kept as designed: a chosen
+folder at the depth limit inside another chosen folder is reported as
+`too-deep` by that folder's walk, as the walk's comment says; Show in
+Folder reveals the first item; `planServerDownload` stays as the
+single-item API its unit tests use.
+
+**Verify, 2026-12-16, on the final code (after the review fixes):**
+`npm run verify` green: 2,524 unit passing, coverage
+97/96.47/96.49/97, `transfer.ts` (content and server) at 100%.
+`npm run test:integration` green: 785 passing. `check:docs`,
+`check:secrets` and `docs:reference:check` green.
+
+**Manual items 16.11–16.17 passed, 2026-12-16,** on a `.vsix` from the
+final code.
 
 ---
 

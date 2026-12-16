@@ -598,25 +598,26 @@ export async function uploadLocalItems<I, S, P>(
       const placed = new Map<string, Placed<I>>([
         [pathKey([]), { item: target, isNew: false }],
       ]);
-      // The folders this upload placed in each folder, by the parent's key,
-      // so two local names the server treats as one (`Data` and `data` on
-      // SAS Content) land in the same folder rather than racing to create it.
-      const placedIn = new Map<string, { name: string; at: Placed<I> }[]>();
+      // The folders this upload placed in each folder, so two local names
+      // the server treats as one (`Data` and `data` on SAS Content) land in
+      // the same folder rather than racing to create it. Keyed by the
+      // placed parent itself, not its local path: `Sub` and `SUB` merged
+      // into one folder share one list, so `Sub/x` and `SUB/X` merge too.
+      const placedIn = new Map<Placed<I>, { name: string; at: Placed<I> }[]>();
 
       for (const path of plan.folders) {
         if (aborted(signal)) {
           cancelled = true;
           return;
         }
-        const parentKey = pathKey(path.slice(0, -1));
-        const parent = placed.get(parentKey);
+        const parent = placed.get(pathKey(path.slice(0, -1)));
         // Its parent failed, and was reported; nothing below it is sent.
         if (parent === undefined) continue;
         const name = path[path.length - 1] ?? "";
         progress.report({
           message: vscode.l10n.t("Creating {0}", path.join("/")),
         });
-        const siblings = placedIn.get(parentKey) ?? [];
+        const siblings = placedIn.get(parent) ?? [];
         let here = siblings.find((s) => endpoint.sameName(s.name, name))?.at;
         if (here === undefined && !parent.isNew) {
           const found = await endpoint.findFolder(parent.item, name, signal);
@@ -654,7 +655,7 @@ export async function uploadLocalItems<I, S, P>(
         }
         placed.set(pathKey(path), here);
         siblings.push({ name, at: here });
-        placedIn.set(parentKey, siblings);
+        placedIn.set(parent, siblings);
       }
 
       for (const [index, file] of plan.files.entries()) {

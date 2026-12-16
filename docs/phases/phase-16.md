@@ -281,6 +281,15 @@ the server's `upload_demo`, `Upload_Demo` and `big_upload`, and
 `make-big.mjs --remove`). With the review answered and the manual pass
 green, 16b is ready for its PR.
 
+**PR #278 review, 2026-12-16.** The Claude reviewer's second pass found one
+real bug: the list of folders already placed in each folder was keyed by
+the parent's local path, so after `Sub` and `SUB` merged into one SAS
+Content folder, `Sub/x` and `SUB/X` did not, and the second create got a
+`409` (Finding 13.11). It is now keyed by the placed folder itself. A new
+integration test picks `one/Sub` and `two/SUB`, which reaches the same path
+on a file system that ignores case. No manual item changed: the fixtures
+cannot hold two names differing only in case on Windows.
+
 ---
 
 ## Probe findings

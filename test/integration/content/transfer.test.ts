@@ -650,6 +650,47 @@ describe("SAS Content upload and download (13a)", () => {
       assert.deepEqual(holder.info, ['Uploaded 2 files to "Destination".']);
     });
 
+    it("merges a subfolder reached through two spellings of one merged folder", async () => {
+      // `Sub` and `SUB` merge into one new folder; `Sub/x` and `SUB/X` must
+      // then merge as well, not create `X` beside `x` (a 409 on SAS Content,
+      // Finding 13.11). Two chosen roots, so the test runs on a
+      // case-insensitive file system too.
+      fs.mkdirSync(path.join(dir, "one", "Sub", "x"), { recursive: true });
+      fs.mkdirSync(path.join(dir, "two", "SUB", "X"), { recursive: true });
+      fs.writeFileSync(path.join(dir, "one", "Sub", "x", "a.txt"), "A");
+      fs.writeFileSync(path.join(dir, "two", "SUB", "X", "b.txt"), "B");
+      const calls: string[] = [];
+      const holder = harness({
+        getChildItems: (parent) => {
+          calls.push(`list ${parent.id}`);
+          return Promise.resolve(ok([]));
+        },
+        createFolder: (parent, name) => {
+          calls.push(`folder ${parent.id} ${name}`);
+          return Promise.resolve(ok(subFolder(parent, name)));
+        },
+        createFile: (parent, name) => {
+          calls.push(`file ${parent.id} ${name}`);
+          return Promise.resolve(ok({ ...file, name }));
+        },
+      });
+      holder.pick = [
+        vscode.Uri.file(path.join(dir, "one", "Sub")),
+        vscode.Uri.file(path.join(dir, "two", "SUB")),
+      ];
+
+      await withStubs(holder, () => uploadFolder(holder.deps, folder));
+
+      assert.deepEqual(calls, [
+        "list dest",
+        "folder dest Sub",
+        "folder dest/Sub x",
+        "file dest/Sub/x a.txt",
+        "file dest/Sub/x b.txt",
+      ]);
+      assert.deepEqual(holder.info, ['Uploaded 2 files to "Destination".']);
+    });
+
     it("says nothing was uploaded when everything chosen was left out, and logs why", async () => {
       const holder = harness({});
       holder.pick = [vscode.Uri.file(path.join(dir, "gone"))];

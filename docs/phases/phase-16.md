@@ -195,7 +195,7 @@ consequences for 16b under "What the probes settled". Finding 13.26 in
 - [x] 16a — probes P1–P3 (Findings 16.1–16.4)
 - [x] 16b — Upload Folders... in both views (merged 2026-12-16, PR #278, squash `76d1e4c`)
 - [x] 16c — multi-select download in both views (merged 2026-12-16, PR #284, squash `0bdc735`)
-- [x] 16d — drag in from the OS (reviewed, verified and manually tested 2026-12-16; PR next)
+- [x] 16d — drag in from the OS (merged 2026-12-16, PR #286, squash `f15eb82`)
 
 ### 16b — Upload Folders..., 2026-12-16
 
@@ -388,7 +388,7 @@ progress, Cancel and summary as **Upload Folders...**. They are read
 through `vscode.workspace.fs`, so a remote workspace's files are read
 where they live.
 
-**Decisions taken in this slice (Claude's, for Sean to confirm in review).**
+**Decisions taken in this slice (Claude's; Sean confirmed all three at the Phase 16 housekeeping, 2026-12-16).**
 
 - **A drag within a view is always a move.** VS Code can add
   `text/uri-list` to a drag of a tree's own items, since they have a
@@ -467,6 +467,10 @@ branch, line 243, uncovered), `transfer.ts` (content and server) and
 
 **Manual items 16.18–16.25 passed, 2026-12-16,** on a `.vsix` from the
 final code. 16.24 confirms a drag within a view moves and never uploads.
+
+**Merged 2026-12-16** as
+[PR #286](https://github.com/Shai-Alit/sas-py-vscode/pull/286), squash
+`f15eb82`. Phase 16 is complete; its housekeeping is in `STATUS.md`.
 
 ---
 

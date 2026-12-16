@@ -13,6 +13,12 @@
 - **Executed in:** slice 16b ([`docs/phases/phase-16.md`](../phases/phase-16.md))
 - **Evidence:** Findings 13.11, 16.1, 16.2, 16.5 and 16.6
 
+> **Amended 2026-12-16 ([Phase 16](../phases/phase-16.md)'s 16d).**
+> Files and folders dragged in from the OS file explorer or VS Code's
+> Explorer view go through the same upload as **Upload Folders...**, so
+> this decision covers them too: a folder already there merges, and a
+> file already there is never replaced. Nothing else changes.
+
 ## Context
 
 A user asked for upload and download to cover folders in both directions,

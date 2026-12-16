@@ -3452,3 +3452,39 @@ is complete.** **Next:** the Phase 15 between-phase housekeeping
 The Phase 15 row of `STATUS.md`'s phase index, as it stood before the same checkpoint trimmed it:
 
 > ✅ **done, 2026-12-16.** 15a probed and recorded (Findings 15.1–15.8); 15b, the idle timeout per connection profile or for all profiles (0–480 minutes, Finding 15.9) and its **Set Session Idle Timeout** command, merged with 15a as [PR #282](https://github.com/Shai-Alit/sas-py-vscode/pull/282), squash `c68df17`; keep-alive not built (an unbuilt fallback). Between-phase housekeeping next.
+
+---
+
+**Phase 16 (Folder transfer in both directions), 16a–16d, 2026-12-16.** Moved here verbatim from `STATUS.md` at the Phase 16 between-phase housekeeping checkpoint, 2026-12-16 (links rebased to this folder).
+
+**Phase 16 (Folder transfer in both directions) is open, 2026-12-16.**
+Opened by Sean from a user request: moving nested folders between local
+disk and Viya. 16a compared this extension with upstream and found three
+gaps, all now in scope for SAS Content and the SAS Server view: folder
+upload, multi-select download, and drag-in from the OS. A folder name
+already taken in the target merges. Phase 16 runs in parallel with Phase
+15 and touches none of its files. 16a's probes are recorded (Findings
+16.1–16.4); one of them supersedes Finding 13.26's directory line, and
+the extension already sends the real `ETag`. **16b (Upload
+Folders..., [ADR-0051](adr/0051-folder-upload-merges-into-an-existing-folder.md))
+merged 2026-12-16** as [PR #278](https://github.com/Shai-Alit/sas-py-vscode/pull/278),
+squash `76d1e4c`, after its adversarial review, manual items 16.1–16.10,
+and one PR-review fix (a case-merge bug in SAS Content). The dev-tree
+advisories that blocked its CI were cleared first in
+[PR #279](https://github.com/Shai-Alit/sas-py-vscode/pull/279).
+**16c (Download several items) merged 2026-12-16** as
+[PR #284](https://github.com/Shai-Alit/sas-py-vscode/pull/284), squash
+`0bdc735`, after its adversarial review and manual items 16.11–16.17:
+both views' **Download...** takes the selection, and the SAS Server view
+now selects several items, offering only **Download...** while it does.
+**16d (drag in from the OS) is built** on `feat/16d-drag-in`: both views
+upload files and folders dropped from the OS file explorer or VS Code's
+Explorer, through 16b's engine. Its adversarial review is done (four
+findings, all fixed), `npm run verify` is green (2,551 unit; coverage
+97.02/96.48/96.53/97.02), `npm run test:integration` is green (823
+passing), and manual items 16.18–16.25 passed, 2026-12-16. **Next:** its
+PR; then Phase 16 housekeeping. See [`docs/phases/phase-16.md`](phases/phase-16.md).
+
+The Phase 16 row of `STATUS.md`'s phase index, as it stood before the same checkpoint trimmed it:
+
+> 🔄 **open, 2026-12-16.** 16a scoped: folder upload, multi-select download and drag-in from the OS, in both the SAS Content and SAS Server views; a folder-name clash merges. Probed (Findings 16.1–16.4). 16b, **Upload Folders...**, merged 2026-12-16 ([PR #278](https://github.com/Shai-Alit/sas-py-vscode/pull/278), squash `76d1e4c`; [ADR-0051](adr/0051-folder-upload-merges-into-an-existing-folder.md)); 16c, multi-select download, merged 2026-12-16 ([PR #284](https://github.com/Shai-Alit/sas-py-vscode/pull/284), squash `0bdc735`); 16d, drag in from the OS, reviewed and tested 2026-12-16, PR next.

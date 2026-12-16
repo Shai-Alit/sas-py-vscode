@@ -684,6 +684,9 @@ phase; nothing else is planned. The outcomes:
 - **Left open:** Finding 15.9's 480 minutes was confirmed on the second
   deployment only. Probing verde takes a session-creating `POST`, and no
   code depends on it, so it stays a recorded open question.
+- **Merged** 2026-12-16 as
+  [PR #283](https://github.com/Shai-Alit/sas-py-vscode/pull/283), squash
+  `eba9d57`.
 
 ## Open items carried forward
 

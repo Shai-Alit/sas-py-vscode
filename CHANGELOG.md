@@ -12,12 +12,28 @@ called out under **Changed** with a migration note.
 
 ### Added
 
+- **A longer idle timeout for your sessions.** A SAS Viya session left idle
+  ends after about fifteen minutes, and your Python variables go with it.
+  Run **Python on Viya: Set Session Idle Timeout** to set how many minutes
+  it may sit idle, up to 480 (eight hours), for example `120` to survive a
+  meeting. Set it for one connection profile or for all of them (the
+  `pythonOnViya.session.idleTimeoutMinutes` setting); a profile's own
+  value wins. No administrator role is needed. Add and Edit Connection
+  Profile ask for it too, and the "session ended" message names the
+  command. The Python on Viya log says what the server applied.
 - **Upload Folders...** in the SAS Content and SAS Server views. Right-click
   a folder and pick one or more folders on your computer: each is copied
   with everything inside it, subfolders included. A folder already there
   of the same name is added to, and a file already there is never
   replaced, so running an interrupted upload again fills in what is
   missing. You are asked before more than 500 files are sent.
+
+### Fixed
+
+- **Saving a connection profile no longer deletes one with a mistake in
+  it.** A profile the extension skips, for a typo in `settings.json`, was
+  removed from the file the next time any profile was added, edited,
+  renamed or deleted. It now stays as you wrote it, so you can fix it.
 
 ## [0.1.9] - 2026-12-08
 

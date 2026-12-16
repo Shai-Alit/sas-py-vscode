@@ -6,6 +6,7 @@
   "command.deleteProfile.title": "Delete Connection Profile",
   "command.switchProfile.title": "Switch Connection Profile",
   "command.importProfiles.title": "Import Connection Profiles from the SAS Extension",
+  "command.setSessionIdleTimeout.title": "Set Session Idle Timeout",
   "command.signIn.title": "Sign In",
   "command.signOut.title": "Sign Out",
   "command.connect.title": "Connect to SAS Viya",
@@ -83,6 +84,7 @@
   "configuration.profile.endpoint.description": "Address of the SAS Viya deployment, for example `https://viya.example.com`. Must use HTTPS unless it is a loopback address: every request carries an access token, and over HTTP that token is readable in transit.",
   "configuration.profile.endpoint.patternError": "The endpoint must not contain a username or password. Credentials belong in the sign-in prompt, not in a settings file.",
   "configuration.profile.context.description": "Name of the SAS compute context to run in. Leave empty to be asked when you first connect.",
+  "configuration.profile.idleTimeoutMinutes.description": "How many minutes a session this profile starts may sit idle before SAS Viya ends it, from 0 to 480. Wins over the **Session: Idle Timeout Minutes** setting; `0` keeps the deployment's own timeout for this profile. Leave it out to use the setting. Takes effect on a *new* session. **Python on Viya: Set Session Idle Timeout** sets it for you.",
   "configuration.profile.clientId.description": "OAuth client ID for signing in. Leave empty on Viya 4 2022.11 and later, which provide a built-in `vscode` client. Viya 4 2022.10 and earlier has no built-in client and needs an ID registered by your administrator with the `authorization_code` and `refresh_token` grant types. If you set one, you are asked once for its client secret, which goes to the editor's secret storage.",
   "configuration.profile.sasOptions.description": "SAS system options set on every new session this profile starts, for example `[\"YEARCUTOFF=1950\", \"NONUMBER\"]`. Write `NAME=VALUE` or `NAME VALUE`; both are sent in the form the compute service applies. Takes effect on a *new* session, not one being reattached.",
   "configuration.profile.autoExec.description": "SAS code run once at the start of every new session this profile starts, in the order listed. Each entry is `{ \"type\": \"line\", \"line\": \"libname mylib '/data';\" }` or `{ \"type\": \"file\", \"filePath\": \"C:/path/to/autoexec.sas\" }` (a file on this machine). A statement that errors does not stop the session; you are told it happened. Takes effect on a *new* session, not one being reattached.",
@@ -96,5 +98,6 @@
   "configuration.cas.tokenFileref.patternError": "Use 1 to 8 letters, digits or underscores, not starting with a digit.",
   "configuration.notebook.dataFrameGrid.maxRows.description": "How many rows of a pandas DataFrame a notebook cell shows as a sortable grid, when the DataFrame is the cell's last expression. Sorting applies to the rows shown. `0` shows the DataFrame as an HTML table instead, as Jupyter does. The HTML table stays available through **Change Presentation** on the cell's output.",
   "configuration.notebook.dataFrameGrid.maxColumns.description": "How many columns of a pandas DataFrame a notebook cell shows as a sortable grid, not counting its index. `0` shows the DataFrame as an HTML table instead.",
+  "configuration.session.idleTimeoutMinutes.description": "How many minutes a SAS Viya session may sit idle before SAS Viya ends it, and your Python variables with it, for every connection profile that sets no `idleTimeoutMinutes` of its own (a profile's own value wins). `0` uses your deployment's own timeout, 15 minutes unless your administrator changed it. Applies to sessions started after the change: run **Disconnect** and connect again to apply it now. An idle session keeps a SAS process and its memory on the server, so ask only for what you need. **Python on Viya: Set Session Idle Timeout** sets this or a profile's own value. The Python on Viya log says what the server applied.",
   "notebookRenderer.dataFrameGrid.displayName": "Python on Viya DataFrame grid"
 }

@@ -299,9 +299,22 @@ export class ProfileStore implements vscode.Disposable {
    * user's edit appears to have been discarded. Writing where the value the user
    * can see actually lives is the only behaviour that is not confusing. Upstream
    * hard-codes `Global` (`profile.ts:245,301,326`).
+   *
+   * Entries that failed validation are written back as they were. Callers
+   * build `profiles` from {@link read}, which holds only the valid ones, so
+   * without this any save would silently delete a profile with a typo in it.
    */
   private async write(profiles: Record<string, ViyaProfile>): Promise<void> {
     const configuration = vscode.workspace.getConfiguration(SECTION);
+    const next: Record<string, unknown> = { ...profiles };
+    const raw = configuration.get<unknown>(PROFILES_KEY);
+    if (typeof raw === "object" && raw !== null && !Array.isArray(raw)) {
+      const entries = new Map<string, unknown>(Object.entries(raw));
+      for (const { name } of readProfiles(raw).rejected) {
+        if (!(name in next) && entries.has(name))
+          next[name] = entries.get(name);
+      }
+    }
     const inspected = configuration.inspect<unknown>(PROFILES_KEY);
     const target =
       inspected?.workspaceFolderValue !== undefined
@@ -310,7 +323,7 @@ export class ProfileStore implements vscode.Disposable {
           ? vscode.ConfigurationTarget.Workspace
           : vscode.ConfigurationTarget.Global;
 
-    await configuration.update(PROFILES_KEY, profiles, target);
+    await configuration.update(PROFILES_KEY, next, target);
     this.changed.fire();
   }
 

@@ -189,6 +189,13 @@ export interface CreateSessionOptions {
   options?: readonly string[] | undefined;
   /** Lines run before anything else. Slice 3a's session setup uses this. */
   autoExecLines?: readonly string[] | undefined;
+  /**
+   * `attributes.sessionInactiveTimeout`, in seconds: how long the session may
+   * sit idle before the server deletes it. Omitted, the context's own value
+   * applies, 900 s unless the site set one (Finding 15.1). Any user may ask
+   * (Finding 15.4), and the server enforces it (Finding 15.5).
+   */
+  inactiveTimeoutSeconds?: number | undefined;
   signal?: AbortSignal | undefined;
 }
 
@@ -261,7 +268,10 @@ export async function createSession(
       version: SESSION_REQUEST_VERSION,
       name: SESSION_NAME,
       description: SESSION_DESCRIPTION,
-      attributes: {},
+      attributes:
+        options?.inactiveTimeoutSeconds === undefined
+          ? {}
+          : { sessionInactiveTimeout: options.inactiveTimeoutSeconds },
       environment: {
         options: options?.options ?? [],
         autoExecLines: options?.autoExecLines ?? [],

@@ -7,7 +7,7 @@ something useful.
 ## Creating one
 
 Open the Command Palette and run **Python on Viya: Add Connection Profile**. You
-will be asked for four things, and only the first two are required.
+will be asked for five things, and only the first two are required.
 
 **Profile name.** Whatever you want to see in the status bar — `Production`,
 `Dev sandbox`, a customer's name. Names have to be unique, and two profiles that
@@ -32,6 +32,14 @@ as HTTPS. A trailing slash is trimmed. Three things are refused outright:
 Leave it empty if you do not know it: the first time you connect, the extension
 lists the contexts your deployment offers, asks which one you want, and writes
 your answer back here. See [Connecting to Viya](connecting.md).
+
+**Session idle timeout** (optional). How many minutes a session for this
+profile may sit idle before SAS Viya ends it, up to 480. Leave it empty to use
+the `pythonOnViya.session.idleTimeoutMinutes` setting, which keeps the
+deployment's own timeout (about fifteen minutes) unless you have changed it.
+`0` keeps the deployment's own timeout even when that setting is changed. In
+the JSON the field is `idleTimeoutMinutes`. See
+[Sessions end on their own](connecting.md#sessions-end-on-their-own).
 
 **OAuth client ID** (optional). If you enter one you are then asked for the
 client secret, and that prompt is masked.

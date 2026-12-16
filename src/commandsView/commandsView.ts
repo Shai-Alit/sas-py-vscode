@@ -73,6 +73,8 @@ function entryLabelAndIcon(entry: CommandsEntryId): [string, string] {
       return [vscode.l10n.t("Disconnect from SAS Viya"), "debug-disconnect"];
     case "switchProfile":
       return [vscode.l10n.t("Switch Connection Profile"), "arrow-swap"];
+    case "setSessionIdleTimeout":
+      return [vscode.l10n.t("Set Session Idle Timeout"), "watch"];
     case "runFile":
       return [vscode.l10n.t("Run File"), "play"];
     case "openInteractiveWindow":

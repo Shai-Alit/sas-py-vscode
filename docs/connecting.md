@@ -61,13 +61,32 @@ be yes, and a prompt whose answer is always yes is a click, not a question.
 ## Sessions end on their own
 
 An idle compute session is reaped by the deployment after **fifteen minutes**.
-That is Viya's setting, not the extension's, and your administrator may have
-changed it.
+That is Viya's default, and your administrator may have changed it.
 
 When that happens, your Python state is gone: the next connect opens a fresh
-interpreter with nothing in it. There is no warning beforehand, and there is
-nothing the extension can do to prevent it that would not amount to holding a SAS
-process on your deployment all day for the sake of a variable.
+interpreter with nothing in it. There is no warning beforehand.
+
+To keep a session longer, run **Python on Viya: Set Session Idle Timeout**
+(it is also in the Commands view). It asks whether the timeout is for the
+active connection profile or for all of them, then for the minutes a session
+may sit idle, up to 480 (eight hours). `120`, for instance, lets a session
+survive a two-hour meeting. The extension asks Viya for that timeout when it
+starts a session, and no administrator role is needed.
+
+A profile's own timeout wins. The one for all profiles, the
+`pythonOnViya.session.idleTimeoutMinutes` setting, covers every profile without
+its own. `0` keeps the deployment's own timeout; an empty answer clears the
+value. **Add Connection Profile** and **Edit Connection Profile** ask for a
+profile's timeout too.
+
+The timeout applies to the next session started, so the command offers to
+**Disconnect** for you. Disconnecting ends the current session and its Python
+variables; the next run starts a new one. The **Python on Viya** log says what the server applied
+and whether it came from the profile or the setting. If the server applied less
+than you asked for, the log says so.
+
+Ask only for what you need: an idle session still holds a SAS process and its
+memory on the server.
 
 **Python on Viya: Disconnect from SAS Viya** ends the session immediately. Worth
 running when you are finished for the day rather than leaving it to time out,

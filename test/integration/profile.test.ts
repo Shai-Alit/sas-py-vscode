@@ -54,6 +54,7 @@ describe("connection profiles in a real editor", () => {
       "pythonOnViya.deleteProfile",
       "pythonOnViya.switchProfile",
       "pythonOnViya.importProfiles",
+      "pythonOnViya.setSessionIdleTimeout",
     ]) {
       assert.ok(commands.includes(id), `${id} is not registered`);
     }
@@ -144,9 +145,10 @@ describe("connection profiles in a real editor", () => {
     };
     const originalQuickPick = window.showQuickPick;
     const originalInputBox = window.showInputBox;
-    // Answers in prompt order: name, endpoint, context, client id. Leaving the
-    // client id empty avoids the secret prompt and SecretStorage entirely.
-    const answers = ["Prod", "https://edited.example.com", "", ""];
+    // Answers in prompt order: name, endpoint, context, idle timeout, client
+    // id. Leaving the client id empty avoids the secret prompt and
+    // SecretStorage entirely.
+    const answers = ["Prod", "https://edited.example.com", "", "", ""];
     window.showQuickPick = (items: readonly { label: string }[]) =>
       Promise.resolve(items[0]);
     window.showInputBox = () => Promise.resolve(answers.shift());
@@ -161,6 +163,245 @@ describe("connection profiles in a real editor", () => {
     assert.equal(edited?.endpoint, "https://edited.example.com");
     assert.deepEqual(edited.sasOptions, sasOptions);
     assert.deepEqual(edited.autoExec, autoExec);
+  });
+
+  describe("idle timeout (Phase 15)", () => {
+    interface Window {
+      showQuickPick: unknown;
+      showInputBox: unknown;
+      showInformationMessage: unknown;
+    }
+
+    /**
+     * Runs a command with the window's prompts answered: the quick pick by
+     * `pick` (the item it returns), each input box by the next of `answers`,
+     * and any information message dismissed. `meanwhile` runs once, before
+     * the first input box answers: something changed while a prompt waits.
+     * Restores the window after.
+     */
+    async function runAnswering(
+      command: string,
+      answers: (string | undefined)[],
+      pick: (items: readonly Record<string, unknown>[]) => unknown = (items) =>
+        items[0],
+      meanwhile?: () => Promise<void>,
+    ): Promise<void> {
+      const window = vscode.window as Window;
+      const original = {
+        showQuickPick: window.showQuickPick,
+        showInputBox: window.showInputBox,
+        showInformationMessage: window.showInformationMessage,
+      };
+      window.showQuickPick = (items: readonly Record<string, unknown>[]) =>
+        Promise.resolve(pick(items));
+      let pending = meanwhile;
+      window.showInputBox = async () => {
+        const run = pending;
+        pending = undefined;
+        if (run !== undefined) await run();
+        return answers.shift();
+      };
+      window.showInformationMessage = () => Promise.resolve(undefined);
+      try {
+        await vscode.commands.executeCommand(command);
+      } finally {
+        window.showQuickPick = original.showQuickPick;
+        window.showInputBox = original.showInputBox;
+        window.showInformationMessage = original.showInformationMessage;
+      }
+    }
+
+    const prod = (extra: Record<string, unknown> = {}): ProfileMap => ({
+      Prod: {
+        version: 1,
+        id: "idle-id",
+        endpoint: "https://viya.example.com",
+        ...extra,
+      },
+    });
+
+    it("asks for it next to the context when a profile is edited, and saves it", async () => {
+      await setProfiles(prod());
+
+      // name, endpoint, context, idle timeout, client id
+      await runAnswering("pythonOnViya.editProfile", [
+        "Prod",
+        "https://viya.example.com",
+        "",
+        "90",
+        "",
+      ]);
+
+      assert.equal(
+        config().get<ProfileMap>(PROFILES)?.Prod?.idleTimeoutMinutes,
+        90,
+      );
+    });
+
+    it("drops it when the edit's answer is blank, so the setting applies", async () => {
+      await setProfiles(prod({ idleTimeoutMinutes: 90 }));
+
+      await runAnswering("pythonOnViya.editProfile", [
+        "Prod",
+        "https://viya.example.com",
+        "",
+        "",
+        "",
+      ]);
+
+      const edited = config().get<ProfileMap>(PROFILES)?.Prod ?? {};
+      assert.equal("idleTimeoutMinutes" in edited, false);
+    });
+
+    it("sets the active profile's own value from the command", async () => {
+      await setProfiles(prod());
+
+      await runAnswering(
+        "pythonOnViya.setSessionIdleTimeout",
+        ["120"],
+        (items) => items.find((item) => item.scope === "profile"),
+      );
+
+      assert.equal(
+        config().get<ProfileMap>(PROFILES)?.Prod?.idleTimeoutMinutes,
+        120,
+      );
+    });
+
+    it("sets the setting for all profiles from the command, and clears it on blank", async () => {
+      await setProfiles(prod());
+      try {
+        await runAnswering(
+          "pythonOnViya.setSessionIdleTimeout",
+          ["45"],
+          (items) => items.find((item) => item.scope === "setting"),
+        );
+        assert.equal(
+          config().inspect<number>("session.idleTimeoutMinutes")?.globalValue,
+          45,
+        );
+        // The profile was not touched.
+        const untouched = config().get<ProfileMap>(PROFILES)?.Prod ?? {};
+        assert.equal("idleTimeoutMinutes" in untouched, false);
+
+        await runAnswering(
+          "pythonOnViya.setSessionIdleTimeout",
+          [""],
+          (items) => items.find((item) => item.scope === "setting"),
+        );
+        assert.equal(
+          config().inspect<number>("session.idleTimeoutMinutes")?.globalValue,
+          undefined,
+        );
+      } finally {
+        await config().update(
+          "session.idleTimeoutMinutes",
+          undefined,
+          vscode.ConfigurationTarget.Global,
+        );
+      }
+    });
+
+    it("asks for it next to the context when a profile is added", async () => {
+      await setProfiles({});
+
+      // name, endpoint, context, idle timeout, client id
+      await runAnswering("pythonOnViya.addProfile", [
+        "Added",
+        "https://viya.example.com",
+        "",
+        "30",
+        "",
+      ]);
+
+      assert.equal(
+        config().get<ProfileMap>(PROFILES)?.Added?.idleTimeoutMinutes,
+        30,
+      );
+    });
+
+    it("clears the profile's own value on blank, keeping its other fields", async () => {
+      const sasOptions = ["NONUMBER"];
+      await setProfiles(prod({ idleTimeoutMinutes: 90, sasOptions }));
+
+      await runAnswering("pythonOnViya.setSessionIdleTimeout", [""], (items) =>
+        items.find((item) => item.scope === "profile"),
+      );
+
+      const saved = config().get<ProfileMap>(PROFILES)?.Prod ?? {};
+      assert.equal("idleTimeoutMinutes" in saved, false);
+      assert.equal(saved.id, "idle-id");
+      assert.deepEqual(saved.sasOptions, sasOptions);
+    });
+
+    it("offers only all profiles when there is no profile to use", async () => {
+      await setProfiles({});
+      let scopes: unknown[] = [];
+
+      await runAnswering("pythonOnViya.setSessionIdleTimeout", [], (items) => {
+        scopes = items.map((item) => item.scope);
+        return undefined;
+      });
+
+      assert.deepEqual(scopes, ["setting"]);
+    });
+
+    it("saves over an edit made while the prompt waited, not over the copy before it", async () => {
+      await setProfiles(prod());
+
+      await runAnswering(
+        "pythonOnViya.setSessionIdleTimeout",
+        ["120"],
+        (items) => items.find((item) => item.scope === "profile"),
+        () => setProfiles(prod({ sasOptions: ["NONUMBER"] })),
+      );
+
+      const saved = config().get<ProfileMap>(PROFILES)?.Prod ?? {};
+      assert.equal(saved.idleTimeoutMinutes, 120);
+      assert.deepEqual(saved.sasOptions, ["NONUMBER"]);
+    });
+
+    it("does not bring back a profile deleted while the prompt waited", async () => {
+      await setProfiles(prod());
+
+      await runAnswering(
+        "pythonOnViya.setSessionIdleTimeout",
+        ["120"],
+        (items) => items.find((item) => item.scope === "profile"),
+        () => setProfiles({}),
+      );
+
+      assert.deepEqual(config().get<ProfileMap>(PROFILES), {});
+    });
+
+    it("keeps a profile that failed validation when another is saved", async () => {
+      const broken = {
+        endpoint: "https://other.example.com",
+        idleTimeoutMinutes: -5,
+      };
+      await setProfiles({ ...prod(), Broken: broken });
+
+      await runAnswering(
+        "pythonOnViya.setSessionIdleTimeout",
+        ["120"],
+        (items) => items.find((item) => item.scope === "profile"),
+      );
+
+      const saved = config().get<ProfileMap>(PROFILES) ?? {};
+      assert.equal(saved.Prod?.idleTimeoutMinutes, 120);
+      assert.deepEqual(saved.Broken, broken);
+    });
+
+    it("changes nothing when the command is dismissed", async () => {
+      await setProfiles(prod({ idleTimeoutMinutes: 30 }));
+
+      await runAnswering("pythonOnViya.setSessionIdleTimeout", [undefined]);
+
+      assert.equal(
+        config().get<ProfileMap>(PROFILES)?.Prod?.idleTimeoutMinutes,
+        30,
+      );
+    });
   });
 
   it("runs the switch command with no profiles without throwing", async () => {

@@ -43,6 +43,7 @@ export type CommandsEntryId =
   | "connect"
   | "disconnect"
   | "switchProfile"
+  | "setSessionIdleTimeout"
   | "runFile"
   | "openInteractiveWindow"
   | "cancelRun"
@@ -93,7 +94,7 @@ function connectionEntries(state: CommandsViewState): CommandsEntryId[] {
   const entries: CommandsEntryId[] = [];
   if (!state.authorized) entries.push("signIn");
   entries.push(state.connected ? "disconnect" : "connect");
-  entries.push("switchProfile", "addProfile");
+  entries.push("switchProfile", "setSessionIdleTimeout", "addProfile");
   return entries;
 }
 

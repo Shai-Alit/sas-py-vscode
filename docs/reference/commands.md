@@ -42,6 +42,7 @@ under their category.
 | Rename | `Python on Viya: Rename` | `pythonOnViya.renameServerItem` | SAS Server |
 | Delete | `Python on Viya: Delete` | `pythonOnViya.deleteServerItem` | SAS Server |
 | Upload Files... | `Python on Viya: Upload Files...` | `pythonOnViya.uploadToServerFolder` | SAS Server |
+| Upload Folders... | `Python on Viya: Upload Folders...` | `pythonOnViya.uploadFolderToServerFolder` | SAS Server |
 | Download... | `Python on Viya: Download...` | `pythonOnViya.downloadServerItem` | SAS Server |
 | Refresh SAS Libraries | `Python on Viya: Refresh SAS Libraries` | `pythonOnViya.refreshDataExplorer` | SAS Libraries |
 | Refresh CAS | `Python on Viya: Refresh CAS` | `pythonOnViya.refreshCasExplorer` | CAS |
@@ -61,6 +62,7 @@ under their category.
 | Copy | `Python on Viya: Copy` | `pythonOnViya.copyContentItem` | SAS Content |
 | Paste | `Python on Viya: Paste` | `pythonOnViya.pasteContentItem` | SAS Content |
 | Upload Files... | `Python on Viya: Upload Files...` | `pythonOnViya.uploadToContentFolder` | SAS Content |
+| Upload Folders... | `Python on Viya: Upload Folders...` | `pythonOnViya.uploadFolderToContentFolder` | SAS Content |
 | Download... | `Python on Viya: Download...` | `pythonOnViya.downloadContentItem` | SAS Content |
 | Open Table | `Python on Viya: Open Table` | `pythonOnViya.openTable` | SAS Libraries |
 | Table Properties | `Python on Viya: Table Properties` | `pythonOnViya.showTableProperties` | SAS Libraries |

@@ -225,6 +225,12 @@
         "icon": "$(cloud-upload)"
       },
       {
+        "command": "pythonOnViya.uploadFolderToServerFolder",
+        "title": "%command.uploadFolderToServerFolder.title%",
+        "category": "%extension.category%",
+        "icon": "$(cloud-upload)"
+      },
+      {
         "command": "pythonOnViya.downloadServerItem",
         "title": "%command.downloadServerItem.title%",
         "category": "%extension.category%",
@@ -327,6 +333,12 @@
       {
         "command": "pythonOnViya.uploadToContentFolder",
         "title": "%command.uploadToContentFolder.title%",
+        "category": "%extension.category%",
+        "icon": "$(cloud-upload)"
+      },
+      {
+        "command": "pythonOnViya.uploadFolderToContentFolder",
+        "title": "%command.uploadFolderToContentFolder.title%",
         "category": "%extension.category%",
         "icon": "$(cloud-upload)"
       },
@@ -535,6 +547,10 @@
           "when": "false"
         },
         {
+          "command": "pythonOnViya.uploadFolderToContentFolder",
+          "when": "false"
+        },
+        {
           "command": "pythonOnViya.downloadContentItem",
           "when": "false"
         },
@@ -599,6 +615,10 @@
           "when": "false"
         },
         {
+          "command": "pythonOnViya.uploadFolderToServerFolder",
+          "when": "false"
+        },
+        {
           "command": "pythonOnViya.downloadServerItem",
           "when": "false"
         }
@@ -659,9 +679,14 @@
           "group": "3_transfer@1"
         },
         {
+          "command": "pythonOnViya.uploadFolderToContentFolder",
+          "when": "view == pythonOnViya.contentExplorer && (viewItem =~ /^sasContent:folder(\\.fav)?$/ || viewItem == sasContent:myFolder) && !listMultiSelection",
+          "group": "3_transfer@2"
+        },
+        {
           "command": "pythonOnViya.downloadContentItem",
           "when": "view == pythonOnViya.contentExplorer && (viewItem =~ /^sasContent:(folder|file)(\\.fav)?$/ || viewItem == sasContent:myFolder) && !listMultiSelection",
-          "group": "3_transfer@2"
+          "group": "3_transfer@3"
         },
         {
           "command": "pythonOnViya.addContentToFavorites",
@@ -754,9 +779,14 @@
           "group": "3_transfer@1"
         },
         {
+          "command": "pythonOnViya.uploadFolderToServerFolder",
+          "when": "view == pythonOnViya.serverExplorer && viewItem =~ /^sasServer:(root|folder)$/",
+          "group": "3_transfer@2"
+        },
+        {
           "command": "pythonOnViya.downloadServerItem",
           "when": "view == pythonOnViya.serverExplorer && viewItem =~ /^sasServer:(root|folder|file)(\\.readOnly)?$/ && pythonOnViya.serverDownloadAllowed",
-          "group": "3_transfer@2"
+          "group": "3_transfer@3"
         },
         {
           "command": "pythonOnViya.copyServerPath",

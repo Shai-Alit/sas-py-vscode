@@ -277,8 +277,11 @@ upload, multi-select download, and drag-in from the OS. A folder name
 already taken in the target merges. Phase 16 runs in parallel with Phase
 15 and touches none of its files. 16a's probes are recorded (Findings
 16.1–16.4); one of them supersedes Finding 13.26's directory line, and
-the extension already sends the real `ETag`. **Next:** 16b (Upload
-Folder…). See [`docs/phases/phase-16.md`](docs/phases/phase-16.md).
+the extension already sends the real `ETag`. 16b (Upload
+Folders..., [ADR-0051](docs/adr/0051-folder-upload-merges-into-an-existing-folder.md))
+is built, through its adversarial review (Findings 16.5–16.6 probed
+during it) and its manual pass (items 16.1–16.10 all passed, 2026-12-16);
+its PR is next. **Then:** 16c (multi-select download). See [`docs/phases/phase-16.md`](docs/phases/phase-16.md).
 
 ## Phase 5→6 housekeeping — done 2026-09-09
 
@@ -780,7 +783,7 @@ Phase 14 housekeeping checkpoint. Per-phase detail
 | 12 — AI-agent integration | ✅ **done — every slice merged, decided or moved, 2026-09-22–29.** Agent Skill, CSV formula guard, inline graphics ([ADR-0038](docs/adr/0038-every-run-is-wrapped-in-a-named-ods-destination.md)), session-poisoning fix ([ADR-0039](docs/adr/0039-every-job-switches-syntax-check-mode-off.md)), scheme rename for coexistence with the SAS extension ([ADR-0040](docs/adr/0040-every-uri-scheme-is-the-extensions-own.md)), Python startup snippet ([ADR-0041](docs/adr/0041-startup-snippet-is-a-separate-step-in-the-same-job.md)), reusable CAS connection, licence gate. 12o/12p (MCP server) moved to Phase 13 as 13l/13m. Final PR [#226](https://github.com/Shai-Alit/sas-py-vscode/pull/226), squash `7063b9c`. `npm run verify` green (2,018 unit; coverage 96.24/96.07/95.96/96.24); `npm run test:integration` green (544 passing). Phase 12→13 housekeeping ran and closed 2026-09-29 (see above). | `docs/phases/phase-12.md` |
 | 13 — Feature completion | ✅ **done — every slice merged, decided, dropped or moved, 2026-09-30–10-02; the last planned phase.** SAS Content upload/download and Copy/Paste, notebook cell results and a DataFrame grid, the SAS Server view, the Commands view, a snippet library, polish. The MCP server was removed before any release ([ADR-0044](docs/adr/0044-the-mcp-server-for-claude-code-is-removed.md)). Final PR [#245](https://github.com/Shai-Alit/sas-py-vscode/pull/245), squash `1e92dbd`; released in `v0.1.6`, 2026-10-02. `npm run verify` green (2,307 unit; coverage 96.70/96.36/96.66/96.70); `npm run test:integration` green (647 passing). Phase 13 housekeeping ran and closed 2026-10-02 (see above). | `docs/phases/phase-13.md` |
 | 14 — Workspace insight and concurrency | ✅ **done — 14a–14e all merged or decided, 2026-11-27–12-07.** Variables view ([ADR-0050](docs/adr/0050-variables-open-through-an-inspect-job.md)), Pylance "stub only" warning quieted, SAS Libraries and CAS trees refreshed by every run (ADR-0027 amended); 14e: no concurrency change, ADR-0012 stands. Final PR [#263](https://github.com/Shai-Alit/sas-py-vscode/pull/263), squash `cb4ba09`. `npm run verify` green (2,487 unit; coverage 96.96/96.41/96.44/96.96); `npm run test:integration` green (743 passing). Phase 14 housekeeping ran 2026-12-07 (see above). | `docs/phases/phase-14.md` |
-| 16 — Folder transfer in both directions | 🔄 **open, 2026-12-16.** 16a scoped: folder upload, multi-select download and drag-in from the OS, in both the SAS Content and SAS Server views; a folder-name clash merges. Probed (Findings 16.1–16.4); next 16b. | `docs/phases/phase-16.md` |
+| 16 — Folder transfer in both directions | 🔄 **open, 2026-12-16.** 16a scoped: folder upload, multi-select download and drag-in from the OS, in both the SAS Content and SAS Server views; a folder-name clash merges. Probed (Findings 16.1–16.4). 16b, **Upload Folders...**, built, reviewed and manual-tested (16.1–16.10 passed), PR next ([ADR-0051](docs/adr/0051-folder-upload-merges-into-an-existing-folder.md)); then 16c. | `docs/phases/phase-16.md` |
 
 Each phase file bundles everything that phase needs: the plan section
 (architecture, scope), the runbook punch list (commands, order, barriers), and

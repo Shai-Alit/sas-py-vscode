@@ -67,3 +67,4 @@ docs/.vitepress/.temp/
 
 # Transient files written by scripts/check-docs-samples.mjs
 __docs-sample-*.ts
+docs/dev/manual-tests/fixtures/phase-16/16b/big_upload/

@@ -3,12 +3,13 @@
 
 /**
  * The SAS Server view's context-menu commands that change files (13p-ii):
- * New Folder, New File, Rename, Delete, Upload Files and Download.
+ * New Folder, New File, Rename, Delete, Upload Files, Upload Folders (16b)
+ * and Download.
  *
  * A thin `vscode` shell, the same shape as `src/content/contentCommands.ts`.
  * Each call is a `ServerAdapter` method, unit-tested; upload and download are
- * 13a's `uploadFiles` and `downloadItem` (`src/content/contentTransfer.ts`)
- * over {@link serverTransferEndpoint}.
+ * 13a's `uploadFiles` and `downloadItem` and 16b's `uploadFolders`
+ * (`src/content/contentTransfer.ts`) over {@link serverTransferEndpoint}.
  *
  * Where it differs from SAS Content:
  *
@@ -30,6 +31,7 @@ import * as vscode from "vscode";
 import {
   downloadItem,
   uploadFiles,
+  uploadFolders,
   type TransferEndpoint,
 } from "../content/contentTransfer";
 import { isSafeLocalName } from "../content/transfer";
@@ -42,7 +44,12 @@ import { localiseServerProblem } from "./messages";
 import { isValidServerName } from "./move";
 import { describeServerProblem, type ServerProblem } from "./problems";
 import { isServerTreeItem, type ServerTreeItem } from "./serverTree";
-import { planServerDownload } from "./transfer";
+import {
+  findServerFolder,
+  planServerDownload,
+  sameServerName,
+  serverUploadRules,
+} from "./transfer";
 import { type ServerItem } from "./types";
 
 export const CREATE_SERVER_FOLDER_COMMAND = "pythonOnViya.createServerFolder";
@@ -51,6 +58,8 @@ export const RENAME_SERVER_ITEM_COMMAND = "pythonOnViya.renameServerItem";
 export const DELETE_SERVER_ITEM_COMMAND = "pythonOnViya.deleteServerItem";
 export const UPLOAD_TO_SERVER_FOLDER_COMMAND =
   "pythonOnViya.uploadToServerFolder";
+export const UPLOAD_FOLDER_TO_SERVER_FOLDER_COMMAND =
+  "pythonOnViya.uploadFolderToServerFolder";
 export const DOWNLOAD_SERVER_ITEM_COMMAND = "pythonOnViya.downloadServerItem";
 
 /** What the commands need from `serverExplorer.ts`. */
@@ -93,6 +102,10 @@ export function registerServerCommands(
     vscode.commands.registerCommand(
       UPLOAD_TO_SERVER_FOLDER_COMMAND,
       (node?: unknown) => uploadToServerFolder(deps, node),
+    ),
+    vscode.commands.registerCommand(
+      UPLOAD_FOLDER_TO_SERVER_FOLDER_COMMAND,
+      (node?: unknown) => uploadFolderToServerFolder(deps, node),
     ),
     vscode.commands.registerCommand(
       DOWNLOAD_SERVER_ITEM_COMMAND,
@@ -273,6 +286,19 @@ export async function uploadToServerFolder(
   );
 }
 
+/** "Upload Folders…" on a folder (16b). */
+export async function uploadFolderToServerFolder(
+  deps: ServerCommandDeps,
+  target: unknown,
+): Promise<void> {
+  const resolved = resolve(deps, target);
+  if (resolved === undefined) return;
+  await uploadFolders(
+    serverTransferEndpoint(deps, resolved.adapter),
+    resolved.node.item,
+  );
+}
+
 /** "Download…" on a file or folder. */
 export async function downloadServerItem(
   deps: ServerCommandDeps,
@@ -310,6 +336,12 @@ export function serverTransferEndpoint(
     nameOf: (item) => item.name,
     createFile: (folder, name, bytes, signal) =>
       adapter.createFile(folder, name, bytes, { signal }),
+    uploadRules: serverUploadRules,
+    sameName: sameServerName,
+    findFolder: (parent, name, signal) =>
+      findServerFolder(adapter, parent, name, signal),
+    createFolder: (parent, name, signal) =>
+      adapter.createFolder(parent, name, { signal }),
     planDownload: (item, signal) => planServerDownload(adapter, item, signal),
     readFile: (item, signal) => adapter.downloadFile(item, { signal }),
     downloadObjection: (item) =>

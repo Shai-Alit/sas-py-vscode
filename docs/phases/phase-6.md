@@ -1554,6 +1554,12 @@ member's has `{newtype}` templated too (fill with the member's `typeDefName`,
 e.g. `file_py`). 6c-i turns a `valid:false` into a `content-name-rejected`
 `ContentProblem` carrying `error.message` and the `Suggestion:` alternative.
 
+> **Observed differently, 2026-12-16, by Finding 16.6**
+> ([`phase-16.md`](phase-16.md)): on `verde`, `validateNewMemberName` for a
+> free folder name answered **`204` with no body**, not `200` with
+> `{"valid":true}`. The adapter reads a missing body as "go ahead", so
+> nothing changes. The clash case was not re-probed.
+
 **Finding 6.7 — cross-cadence difference: a folder rejects its own full
 representation on `PUT` on Stable 2026.06.**
 `PUT /folders/folders/{id}` with the **full GET'd folder representation** and

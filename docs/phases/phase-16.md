@@ -136,11 +136,14 @@ Settled by 16a (Findings 16.1–16.4), and their consequences for 16b:
 - **The merge looks for an existing folder differently on each side.** On
   the SAS Server, names clash only when they match exactly, case included,
   and a file blocks a folder of the same name (Finding 16.1). The lookup
-  matches exactly. A file in the way fails that folder with the server's
-  `409`, and everything below it is reported as not uploaded. On SAS
-  Content, a file and a folder of the same name sit side by side (Finding
-  16.2), so the lookup considers folders only, ignoring case (Finding
-  13.11).
+  matches exactly: 16b reads the folder's own path, which also finds a
+  hidden folder such as `.git` that the view's listing leaves out (Finding
+  16.5, probed during 16b). A file in the way fails that folder with the
+  server's `409`, and everything below it is reported as not uploaded. On
+  SAS Content, a file and a folder of the same name sit side by side
+  (Finding 16.2), so the lookup considers folders only, ignoring case
+  (Finding 13.11), and the name check before a folder create passes beside
+  a file of that name (Finding 16.6, probed during 16b).
 - **Two local names need handling before the SAS Server sees them**
   (Finding 16.3). A name over 255 bytes is refused with an opaque "Host
   level error". A trailing space is stripped silently, and the adapter's
@@ -190,9 +193,93 @@ consequences for 16b under "What the probes settled". Finding 13.26 in
 
 - [x] 16a — scope
 - [x] 16a — probes P1–P3 (Findings 16.1–16.4)
-- [ ] 16b — Upload Folder… in both views
+- [x] 16b — Upload Folders... in both views (merged in the PR that carries this tick)
 - [ ] 16c — multi-select download in both views
 - [ ] 16d — drag in from the OS
+
+### 16b — Upload Folders..., 2026-12-16
+
+**Decisions (Sean, 2026-12-16).** Ask before sending more than 500 files
+(`UPLOAD_CONFIRM_THRESHOLD`). Leave nothing out automatically: no `.git`
+or `node_modules` rule, only symbolic links inside a chosen folder, which
+are never followed. Skip and report the two names the SAS server cannot
+keep (Finding 16.3) before anything is sent.
+
+**What it does.** A new **Upload Folders...** command on every folder the
+two views offer **Upload Files...** on (`pythonOnViya.uploadFolderToContentFolder`,
+`pythonOnViya.uploadFolderToServerFolder`). It is plural because the
+picker takes several folders. It reads the chosen folders, asks above 500
+files, then creates each folder, or merges into one of the same name
+already there ([ADR-0051](../adr/0051-folder-upload-merges-into-an-existing-folder.md)),
+and sends each file into its folder. Like Upload Files, it is cancellable,
+keeps going past a failed file, and ends with a count.
+
+**The code.**
+
+- `src/content/upload.ts` (new, `vscode`-free): `planTreeUpload` walks
+  local items into folders, files and skips, through an injected
+  `LocalTree`. It also holds `findExistingFolder` (the merge's match) and
+  the threshold.
+- `src/content/contentTransfer.ts`: `TransferEndpoint` gains
+  `uploadRules`, `sameName`, `findFolder` and `createFolder`.
+  `uploadFolders` picks and calls `uploadLocalItems`, which plans,
+  confirms, places folders and sends files. 16d's drag-in will call
+  `uploadLocalItems` directly. Upload Files' per-file read-and-send moved
+  into `sendFile`, shared by both, with no change to its behaviour. The
+  SAS Content endpoint lists each parent folder at most once per command.
+- `src/server/transfer.ts`: `serverUploadRules` (Finding 16.3),
+  `findServerFolder`, which reads the folder's path through the adapter's
+  existing `stat` (Findings 16.1 and 16.5), and `sameServerName`.
+- `src/server/serverCommands.ts`: the server endpoint's new methods, and
+  the command.
+
+**Where it differs from 16a's design sketch.** A file over 100 MB is a
+failure when it is read, as with Upload Files, not a planned skip: the
+plan does not stat every file. The command is **Upload Folders...**, not
+"Upload Folder…".
+
+**Tests.** `test/unit/content-upload.test.ts` (new) and
+`test/unit/server-transfer.test.ts` cover the planner, the merge match and
+the server's name rules. `test/integration/content/transfer.test.ts` and
+`test/integration/server/commands.test.ts` drive both shells against a
+temporary directory: merging, a hidden server folder merged, a new
+folder's subfolders created without a lookup, a blocked folder, a failed
+lookup, the confirmation, Cancel while reading, while listing, while
+creating and while sending, two chosen folders with one name, a tree with
+no files, and a choice where everything was left out. Manual items
+16.1–16.10 (`docs/dev/manual-tests/phase-16.md`), from fixtures in
+`docs/dev/manual-tests/fixtures/phase-16/`.
+
+**Probed during 16b.** One read-only call and one approved call on
+`verde`, after the review below: Findings 16.5 and 16.6. Every scratch
+item read back `404`.
+
+**Adversarial review (fresh subagent, 2026-12-16).** Ten findings, each
+checked by hand. Real, and fixed: the server lookup listed the parent,
+whose listing hides dot-names, so a local `.git` never merged (now a read
+by path, Finding 16.5); each merged folder's parent was listed again for
+every child (the content endpoint now keeps its listings for the command);
+a choice where everything was left out ended in a count of zero instead of
+saying nothing was uploaded; several branches were untested; a comment
+claimed more than the probe showed; ADR-0051 cited the wrong ADRs; this
+Verify paragraph read as contradictory. Smaller: the context-menu order
+relied on a tie-break (now pinned, `3_transfer@1`–`@3`), and the folder
+phase showed no progress (now "Creating {0}"). Kept as designed: the
+confirmation counts files only, as Sean decided. One gap, the content
+name check beside a file, was probed (Finding 16.6).
+
+**Verify, 2026-12-16, on the final code (after the review fixes):**
+`npm run verify` green: 2,514 unit passing, coverage
+96.99/96.45/96.47/96.99, `upload.ts` at 100%. `npm run test:integration`
+green: 762 passing. `check:docs`, `check:secrets` and
+`docs:reference:check` green.
+
+**Manual tests, 2026-12-16.** Sean ran items 16.1–16.10
+(`docs/dev/manual-tests/phase-16.md`) on a `.vsix` built from the final
+code: all ten passed. The file's clean-up step was then run (`p16_scratch`,
+the server's `upload_demo`, `Upload_Demo` and `big_upload`, and
+`make-big.mjs --remove`). With the review answered and the manual pass
+green, 16b is ready for its PR.
 
 ---
 
@@ -286,3 +373,42 @@ folder delete. Whether it still does for a file delete, a content `PUT` or
 a rename was not re-probed. The extension is unaffected: every delete,
 rename, move and save it sends carries the real `ETag`
 (`src/server/adapter.ts`).
+
+### Finding 16.5 — A SAS Server listing hides dot-names, but a read by path finds them (2026-12-16)
+
+**Documented:** the compute files API's listing takes `showAll`; the
+adapter sends `showAll=false`, so the view hides dot-names.
+
+**Observed.** In a scratch folder in `/tmp` holding a folder `.hidden`:
+
+- The listing with `showAll=false` leaves `.hidden` out; with
+  `showAll=true` it is listed.
+- `GET` of the composed path `…/.hidden` → `200`, `isDirectory: true`,
+  links including `makeDirectory` and `createFile`, and `path` naming the
+  parent folder (as `readServerItem` already expects).
+- `GET` of a path that does not exist → `404`, `errorCode 5437`, *The path
+  requested … is not available.*
+
+**What this establishes.** A lookup through the view's listing cannot see a
+hidden folder, so an upload would try to create it again and fail with
+`409` (Finding 16.1). Reading the folder's own path finds it, hidden or
+not, in one request, and a missing folder is a plain `404`. 16b's
+`findServerFolder` uses the adapter's existing `stat` for this.
+
+### Finding 16.6 — SAS Content's name check for a folder passes beside a file of that name (2026-12-16)
+
+**Documented:** Finding 6.6: `validateNewMemberName` always answers `200`,
+with `{"valid":true}` for a free name.
+
+**Observed.** In a scratch folder under My Folder holding a file `x`:
+
+- `validateNewMemberName` with `value=x&type=folder` → **`204`, no body**.
+- Folder `x` created → `201`, beside the file.
+
+**What this establishes.** The name check agrees with Finding 16.2: a file
+does not block a folder. Its answer for a free name was `204` with no body
+here, not Finding 6.6's `200` with `{"valid":true}`; `phase-6.md` carries a
+note. The adapter's `readNameVerdict` reads a missing body as "go ahead",
+so nothing changes. **Not settled:** whether the difference comes from the
+request's `Accept` header or a server change, and whether the clash answer
+changed too.

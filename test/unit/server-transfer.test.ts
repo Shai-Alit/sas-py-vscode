@@ -6,11 +6,16 @@ import assert from "node:assert/strict";
 import {
   type CallOptions,
   type MemberListing,
+  type ServerAdapter,
   type ServerResult,
 } from "../../src/server/adapter";
 import {
+  findServerFolder,
   MAX_SERVER_DOWNLOAD_DEPTH,
+  MAX_SERVER_NAME_BYTES,
   planServerDownload,
+  sameServerName,
+  serverUploadRules,
   type ServerListingAdapter,
 } from "../../src/server/transfer";
 import { type ServerItem } from "../../src/server/types";
@@ -184,5 +189,129 @@ describe("planServerDownload", () => {
     const adapter = lister({ "/tmp/p": failure });
     const plan = await planServerDownload(adapter, item("/tmp/p", true));
     assert.deepEqual(plan, failure);
+  });
+
+  describe("upload rules (Finding 16.3)", () => {
+    const objection = (name: string): string | undefined =>
+      serverUploadRules.nameObjection(name);
+
+    it("accepts what the server took as sent: a backslash, a colon, a leading dash, a trailing dot", () => {
+      for (const name of ["a\\b", "a:b", "-x", "dot.", "plain.txt"]) {
+        assert.equal(objection(name), undefined, name);
+      }
+    });
+
+    it("accepts a 255-byte name and refuses a 256-byte one", () => {
+      assert.equal(MAX_SERVER_NAME_BYTES, 255);
+      assert.equal(objection("a".repeat(255)), undefined);
+      assert.equal(objection("a".repeat(256)), "name-too-long");
+    });
+
+    it("counts the limit in UTF-8 bytes, not characters", () => {
+      // "é" is two bytes: 128 of them are 256 bytes in 128 characters.
+      assert.equal(objection("é".repeat(127)), undefined);
+      assert.equal(objection("é".repeat(128)), "name-too-long");
+    });
+
+    it("refuses a name ending in a space, which the server drops", () => {
+      assert.equal(objection("sp "), "name-trailing-space");
+      assert.equal(objection(" lead"), undefined);
+    });
+  });
+
+  describe("findServerFolder (Findings 16.1 and 16.5)", () => {
+    /** An adapter whose `stat` answers from `paths`, recording each path. */
+    function statter(
+      paths: Record<string, ServerResult<ServerItem>>,
+      asked: string[],
+    ): Pick<ServerAdapter, "stat"> {
+      return {
+        stat: (path: string, options?: CallOptions) => {
+          asked.push(path);
+          assert.ok(options?.signal instanceof AbortSignal);
+          const answer = paths[path];
+          assert.ok(answer !== undefined, `unexpected stat of ${path}`);
+          return Promise.resolve(answer);
+        },
+      };
+    }
+
+    const parent = item("/tmp/proj", true);
+    const notFound: ServerResult<ServerItem> = {
+      ok: false,
+      reason: "missing",
+      problem: {
+        code: "path-not-found",
+        path: "/tmp/proj/x",
+        error: { status: 404 },
+      },
+    };
+
+    it("reads the folder by its path, so a hidden folder is found too", async () => {
+      const hidden = item("/tmp/proj/.git", true);
+      const asked: string[] = [];
+      const found = await findServerFolder(
+        statter({ "/tmp/proj/.git": { ok: true, value: hidden } }, asked),
+        parent,
+        ".git",
+        new AbortController().signal,
+      );
+      assert.deepEqual(found, { ok: true, value: hidden });
+      assert.deepEqual(asked, ["/tmp/proj/.git"]);
+    });
+
+    it("answers none for a file at that path, and for a missing path", async () => {
+      const asked: string[] = [];
+      const adapter = statter(
+        {
+          "/tmp/proj/x": { ok: true, value: item("/tmp/proj/x", false) },
+          "/tmp/proj/y": notFound,
+        },
+        asked,
+      );
+      const signal = new AbortController().signal;
+      assert.deepEqual(await findServerFolder(adapter, parent, "x", signal), {
+        ok: true,
+        value: undefined,
+      });
+      assert.deepEqual(await findServerFolder(adapter, parent, "y", signal), {
+        ok: true,
+        value: undefined,
+      });
+    });
+
+    it("passes any other failure through, such as no connection", async () => {
+      const gone: ServerResult<ServerItem> = {
+        ok: false,
+        reason: "not connected",
+        problem: { code: "not-connected" },
+      };
+      const found = await findServerFolder(
+        statter({ "/tmp/proj/x": gone }, []),
+        parent,
+        "x",
+        new AbortController().signal,
+      );
+      assert.equal(found, gone);
+    });
+
+    it("sends no signal option when it is given none", async () => {
+      const found = await findServerFolder(
+        {
+          stat: (_path: string, options?: CallOptions) => {
+            assert.deepEqual(options, {});
+            return Promise.resolve(notFound);
+          },
+        },
+        parent,
+        "x",
+      );
+      assert.deepEqual(found, { ok: true, value: undefined });
+    });
+
+    it("treats two names as one only when they are identical", () => {
+      assert.equal(sameServerName("a", "a"), true);
+      assert.equal(sameServerName("a", "A"), false);
+    });
   });
 });

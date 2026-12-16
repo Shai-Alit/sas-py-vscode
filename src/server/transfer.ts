@@ -21,12 +21,14 @@ import {
   type DownloadPlan,
   type DownloadTree,
 } from "../content/transfer";
+import { type UploadRules } from "../content/upload";
 import {
   type CallOptions,
   type ServerAdapter,
   type ServerFailure,
   type ServerResult,
 } from "./adapter";
+import { joinServerPath } from "./path";
 import { type ServerItem } from "./types";
 
 /** The deepest folder a download walks into, counting the chosen item as
@@ -63,6 +65,68 @@ export function serverDownloadTree(
     },
     maxDepth: MAX_SERVER_DOWNLOAD_DEPTH,
   };
+}
+
+/** The longest name, in UTF-8 bytes, the SAS server creates (Finding 16.3:
+ * 255 bytes was created, 256 refused with `errorCode 5455`). */
+export const MAX_SERVER_NAME_BYTES = 255;
+
+/**
+ * What a folder upload cannot send to the SAS server as it is (Finding
+ * 16.3): a name over {@link MAX_SERVER_NAME_BYTES}, which the server refuses
+ * without saying why, and a name ending in a space, which it creates without
+ * the space, so the item would land under another name. Only ASCII names
+ * were probed; the limit is counted in UTF-8 bytes, as the file system under
+ * the server counts it.
+ */
+export const serverUploadRules: UploadRules = {
+  nameObjection: (name) => {
+    if (new TextEncoder().encode(name).byteLength > MAX_SERVER_NAME_BYTES) {
+      return "name-too-long";
+    }
+    if (name.endsWith(" ")) return "name-trailing-space";
+    return undefined;
+  },
+};
+
+/**
+ * The folder already called `name` in `parent`, read by its path rather than
+ * found in a listing, or `undefined` when there is none (ADR-0051):
+ *
+ * - A listing hides names starting with `.` unless the view shows hidden
+ *   files, and a read by path finds them either way (Finding 16.5). A
+ *   re-run of an upload holding `.git` or `.vscode` must merge into them.
+ * - The server's names are case-sensitive (Finding 16.1), and so is a path.
+ * - One read per folder, never a listing of the parent cut short at the
+ *   view's page limit.
+ *
+ * A file at that path is not a folder to merge into: the create that
+ * follows fails with the server's `409` and is reported. A missing path is
+ * `path-not-found` (Finding 16.5's `404`), which means "none".
+ */
+export async function findServerFolder(
+  adapter: Pick<ServerAdapter, "stat">,
+  parent: ServerItem,
+  name: string,
+  signal?: AbortSignal,
+): Promise<ServerResult<ServerItem | undefined>> {
+  const options: CallOptions = signal === undefined ? {} : { signal };
+  const found = await adapter.stat(joinServerPath(parent.path, name), options);
+  if (found.ok) {
+    return {
+      ok: true,
+      value: found.value.isDirectory ? found.value : undefined,
+    };
+  }
+  return found.problem.code === "path-not-found"
+    ? { ok: true, value: undefined }
+    : found;
+}
+
+/** Whether the SAS server treats two names as one: only when they are
+ * identical (Finding 16.1). */
+export function sameServerName(a: string, b: string): boolean {
+  return a === b;
 }
 
 /** Plans the download of `item` from the SAS server. */

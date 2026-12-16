@@ -16,7 +16,11 @@ import {
 import type { ContentResult } from "../../../src/content/client";
 import type { ContentCommandDeps } from "../../../src/content/contentCommands";
 import { CONTENT_VIEW_ID } from "../../../src/content/contentExplorer";
-import { download, upload } from "../../../src/content/contentTransfer";
+import {
+  download,
+  upload,
+  uploadFolder,
+} from "../../../src/content/contentTransfer";
 import type { ContentItem } from "../../../src/content/types";
 
 /**
@@ -457,6 +461,327 @@ describe("SAS Content upload and download (13a)", () => {
 
       assert.equal(holder.dialogs, 0);
       assert.match(holder.errorToasts[0] ?? "", /Sign in to SAS Viya/);
+    });
+  });
+
+  describe("upload folders (16b)", () => {
+    function subFolder(parent: ContentItem, name: string): ContentItem {
+      return { ...folder, id: `${parent.id}/${name}`, name };
+    }
+
+    it("merges into a folder of the same name ignoring case, and creates what is missing", async () => {
+      const proj = path.join(dir, "proj");
+      fs.mkdirSync(path.join(proj, "sub"), { recursive: true });
+      fs.mkdirSync(path.join(proj, "sub2"));
+      fs.writeFileSync(path.join(proj, "a.txt"), "A");
+      fs.writeFileSync(path.join(proj, "sub", "b.txt"), "B");
+      fs.writeFileSync(path.join(proj, "sub2", "c.txt"), "C");
+      const existing = subFolder(folder, "PROJ");
+      const calls: string[] = [];
+      const holder = harness({
+        getChildItems: (parent) => {
+          calls.push(`list ${parent.id}`);
+          // A file of the same name does not count: only a folder is merged
+          // into (Finding 16.2).
+          return Promise.resolve(
+            ok(parent === folder ? [{ ...file, name: "proj" }, existing] : []),
+          );
+        },
+        createFolder: (parent, name) => {
+          calls.push(`folder ${parent.id} ${name}`);
+          return Promise.resolve(ok(subFolder(parent, name)));
+        },
+        createFile: (parent, name) => {
+          calls.push(`file ${parent.id} ${name}`);
+          return Promise.resolve(ok({ ...file, name }));
+        },
+      });
+      holder.pick = [vscode.Uri.file(proj)];
+
+      await withStubs(holder, () => uploadFolder(holder.deps, folder));
+
+      // `PROJ` is listed once for both of its new folders.
+      assert.deepEqual(calls, [
+        "list dest",
+        "list dest/PROJ",
+        "folder dest/PROJ sub",
+        "folder dest/PROJ sub2",
+        "file dest/PROJ a.txt",
+        "file dest/PROJ/sub b.txt",
+        "file dest/PROJ/sub2 c.txt",
+      ]);
+      assert.deepEqual(holder.info, ['Uploaded 3 files to "Destination".']);
+      assert.deepEqual(holder.refreshed, [folder]);
+    });
+
+    it("stops at a cancel, sends nothing after it, and says how many made it", async () => {
+      const proj = path.join(dir, "proj");
+      fs.mkdirSync(proj);
+      for (const name of ["a.txt", "b.txt", "c.txt"]) {
+        fs.writeFileSync(path.join(proj, name), name);
+      }
+      const sent: string[] = [];
+      const holder = harness({
+        getChildItems: () => Promise.resolve(ok([])),
+        createFolder: (parent, name) =>
+          Promise.resolve(ok(subFolder(parent, name))),
+        createFile: (_parent, name) => {
+          sent.push(name);
+          if (name === "b.txt") holder.cancel();
+          return Promise.resolve(
+            name === "b.txt" ? abortedResult<ContentItem>() : ok(file),
+          );
+        },
+      });
+      holder.fakeProgress = true;
+      holder.pick = [vscode.Uri.file(proj)];
+
+      await withStubs(holder, () => uploadFolder(holder.deps, folder));
+
+      assert.deepEqual(sent, ["a.txt", "b.txt"]);
+      assert.deepEqual(holder.info, [
+        'Upload to "Destination" cancelled. 1 of 3 files were uploaded.',
+      ]);
+    });
+
+    it("says only that it was cancelled when Cancel comes while the folders are being read", async () => {
+      const proj = path.join(dir, "proj");
+      fs.mkdirSync(proj);
+      fs.writeFileSync(path.join(proj, "a.txt"), "A");
+      const holder = harness({});
+      holder.fakeProgress = true;
+      holder.pick = [vscode.Uri.file(proj)];
+
+      await withStubs(holder, async () => {
+        holder.cancel();
+        await uploadFolder(holder.deps, folder);
+      });
+
+      assert.deepEqual(holder.info, ['Upload to "Destination" cancelled.']);
+      assert.deepEqual(holder.refreshed, []);
+    });
+
+    it("creates the folders of a tree with no files, and says there were none", async () => {
+      fs.mkdirSync(path.join(dir, "empty", "inner"), { recursive: true });
+      const made: string[] = [];
+      const holder = harness({
+        getChildItems: () => Promise.resolve(ok([])),
+        createFolder: (parent, name) => {
+          made.push(name);
+          return Promise.resolve(ok(subFolder(parent, name)));
+        },
+      });
+      holder.pick = [vscode.Uri.file(path.join(dir, "empty"))];
+
+      await withStubs(holder, () => uploadFolder(holder.deps, folder));
+
+      assert.deepEqual(made, ["empty", "inner"]);
+      assert.deepEqual(holder.info, [
+        'Uploaded to "Destination". There were no files, so only folders were added.',
+      ]);
+    });
+
+    it("reports a folder whose listing fails, and sends nothing into it", async () => {
+      const proj = path.join(dir, "proj");
+      fs.mkdirSync(proj);
+      fs.writeFileSync(path.join(proj, "a.txt"), "A");
+      let created = 0;
+      const holder = harness({
+        getChildItems: () =>
+          Promise.resolve<ContentResult<readonly ContentItem[]>>({
+            ok: false,
+            reason: "refused",
+            problem: {
+              code: "content-rejected",
+              error: { status: 403, message: "Forbidden" },
+            },
+          }),
+        createFile: () => {
+          created += 1;
+          return Promise.resolve(ok(file));
+        },
+      });
+      holder.pick = [vscode.Uri.file(proj)];
+
+      await withStubs(holder, () => uploadFolder(holder.deps, folder));
+
+      assert.equal(created, 0);
+      assert.match(holder.errorToasts[0] ?? "", /^Could not upload "proj"\. /);
+      assert.match(holder.errors[0] ?? "", /^SAS Content: upload of "proj"/);
+      assert.match(
+        holder.warns[0] ?? "",
+        /^SAS Content: "proj\/a\.txt" was not uploaded: its folder could not be created/,
+      );
+    });
+
+    it("puts two chosen folders of one name into one folder, created once", async () => {
+      for (const side of ["one", "two"]) {
+        fs.mkdirSync(path.join(dir, side, "proj"), { recursive: true });
+        fs.writeFileSync(path.join(dir, side, "proj", `${side}.txt`), side);
+      }
+      const calls: string[] = [];
+      const holder = harness({
+        getChildItems: (parent) => {
+          calls.push(`list ${parent.id}`);
+          return Promise.resolve(ok([]));
+        },
+        createFolder: (parent, name) => {
+          calls.push(`folder ${parent.id} ${name}`);
+          return Promise.resolve(ok(subFolder(parent, name)));
+        },
+        createFile: (parent, name) => {
+          calls.push(`file ${parent.id} ${name}`);
+          return Promise.resolve(ok({ ...file, name }));
+        },
+      });
+      holder.pick = [
+        vscode.Uri.file(path.join(dir, "one", "proj")),
+        vscode.Uri.file(path.join(dir, "two", "proj")),
+      ];
+
+      await withStubs(holder, () => uploadFolder(holder.deps, folder));
+
+      assert.deepEqual(calls, [
+        "list dest",
+        "folder dest proj",
+        "file dest/proj one.txt",
+        "file dest/proj two.txt",
+      ]);
+      assert.deepEqual(holder.info, ['Uploaded 2 files to "Destination".']);
+    });
+
+    it("says nothing was uploaded when everything chosen was left out, and logs why", async () => {
+      const holder = harness({});
+      holder.pick = [vscode.Uri.file(path.join(dir, "gone"))];
+
+      await withStubs(holder, () => uploadFolder(holder.deps, folder));
+
+      assert.deepEqual(holder.errorToasts, [
+        'Nothing was uploaded to "Destination". 1 item was left out. See the Python on Viya log for which, and why.',
+      ]);
+      assert.deepEqual(holder.warns, [
+        'SAS Content: "gone" was not uploaded: it could not be read on this computer',
+      ]);
+      assert.deepEqual(holder.info, []);
+    });
+
+    it("sends the rest to the log when more than one file fails", async () => {
+      const proj = path.join(dir, "proj");
+      fs.mkdirSync(proj);
+      fs.writeFileSync(path.join(proj, "a.txt"), "A");
+      fs.writeFileSync(path.join(proj, "b.txt"), "B");
+      const holder = harness({
+        getChildItems: () => Promise.resolve(ok([])),
+        createFolder: (parent, name) =>
+          Promise.resolve(ok(subFolder(parent, name))),
+        createFile: () =>
+          Promise.resolve<ContentResult<ContentItem>>({
+            ok: false,
+            reason: "taken",
+            problem: {
+              code: "content-rejected",
+              error: { status: 409, message: "Taken" },
+            },
+          }),
+      });
+      holder.pick = [vscode.Uri.file(proj)];
+
+      await withStubs(holder, () => uploadFolder(holder.deps, folder));
+
+      assert.deepEqual(holder.errorToasts, [
+        'Uploaded 0 of 2 files to "Destination". The rest could not be uploaded. See the Python on Viya log for details.',
+      ]);
+      assert.equal(holder.errors.length, 2);
+    });
+
+    it("counts a failure in the summary of an upload cancelled later", async () => {
+      const proj = path.join(dir, "proj");
+      fs.mkdirSync(proj);
+      for (const name of ["a.txt", "b.txt", "c.txt"]) {
+        fs.writeFileSync(path.join(proj, name), name);
+      }
+      const holder = harness({
+        getChildItems: () => Promise.resolve(ok([])),
+        createFolder: (parent, name) =>
+          Promise.resolve(ok(subFolder(parent, name))),
+        createFile: (_parent, name) => {
+          if (name === "a.txt") {
+            return Promise.resolve<ContentResult<ContentItem>>({
+              ok: false,
+              reason: "taken",
+              problem: {
+                code: "content-rejected",
+                error: { status: 409, message: "Taken" },
+              },
+            });
+          }
+          holder.cancel();
+          return Promise.resolve(abortedResult<ContentItem>());
+        },
+      });
+      holder.fakeProgress = true;
+      holder.pick = [vscode.Uri.file(proj)];
+
+      await withStubs(holder, () => uploadFolder(holder.deps, folder));
+
+      assert.deepEqual(holder.info, [
+        'Upload to "Destination" cancelled. 0 of 3 files were uploaded, and 1 could not be. See the Python on Viya log for details.',
+      ]);
+    });
+
+    it("says it was cancelled, not that it failed, when Cancel aborts a folder's create", async () => {
+      const proj = path.join(dir, "proj");
+      fs.mkdirSync(proj);
+      fs.writeFileSync(path.join(proj, "a.txt"), "A");
+      fs.writeFileSync(path.join(proj, "b.txt"), "B");
+      let sent = 0;
+      const holder = harness({
+        getChildItems: () => Promise.resolve(ok([])),
+        createFolder: () => {
+          holder.cancel();
+          return Promise.resolve(abortedResult<ContentItem>());
+        },
+        createFile: () => {
+          sent += 1;
+          return Promise.resolve(ok(file));
+        },
+      });
+      holder.fakeProgress = true;
+      holder.pick = [vscode.Uri.file(proj)];
+
+      await withStubs(holder, () => uploadFolder(holder.deps, folder));
+
+      assert.equal(sent, 0);
+      assert.deepEqual(holder.info, [
+        'Upload to "Destination" cancelled. 0 of 2 files were uploaded.',
+      ]);
+      assert.deepEqual(holder.errorToasts, []);
+    });
+
+    it("says it was cancelled, not that it failed, when Cancel aborts a folder's listing", async () => {
+      const proj = path.join(dir, "proj");
+      fs.mkdirSync(proj);
+      fs.writeFileSync(path.join(proj, "a.txt"), "A");
+      const holder = harness({
+        getChildItems: () => {
+          holder.cancel();
+          return Promise.resolve(abortedResult<readonly ContentItem[]>());
+        },
+      });
+      holder.fakeProgress = true;
+      holder.pick = [vscode.Uri.file(proj)];
+
+      await withStubs(holder, () => uploadFolder(holder.deps, folder));
+
+      assert.deepEqual(holder.info, ['Upload to "Destination" cancelled.']);
+      assert.deepEqual(holder.errorToasts, []);
+    });
+
+    it("asks the user to sign in, without a dialog, when there is no session", async () => {
+      const holder = harness(undefined);
+      await withStubs(holder, () => uploadFolder(holder.deps, folder));
+      assert.equal(holder.dialogs, 0);
+      assert.equal(holder.errorToasts.length, 1);
     });
   });
 

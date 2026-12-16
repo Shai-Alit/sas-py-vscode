@@ -291,8 +291,17 @@ Findings 16.1–16.6 and the slice-by-slice account are in
 2026-12-16** — see the "Phase 16 housekeeping" section below. The full
 narrative has moved to [`docs/status-archive.md`](docs/status-archive.md),
 per this file's own archival rule. Nothing is planned after Phase 16: a
-new phase starts only if Sean adds features. **Next:** the `v0.1.10`
-release, which carries Phase 15 and Phase 16.
+new phase starts only if Sean adds features.
+
+**`v0.1.10` shipped 2026-12-16, Phase 15 and Phase 16's release.**
+`release.yml` published it to the VS Marketplace and Open VSX and created
+the
+[GitHub Release](https://github.com/Shai-Alit/sas-py-vscode/releases/tag/v0.1.10),
+from release PR [#288](https://github.com/Shai-Alit/sas-py-vscode/pull/288)
+(squash `b835b8f`). It carries the session idle timeout (Phase 15),
+**Upload Folders...**, multi-select **Download...** and drag-in from the
+OS (Phase 16), and the connection-profile save fix. The post-publish
+manual pass (D7) is Sean's to run. Nothing is planned next.
 
 ## Phase 5→6 housekeeping — done 2026-09-09
 
@@ -871,7 +880,7 @@ Phase 14 housekeeping checkpoint. Per-phase detail
 | 13 — Feature completion | ✅ **done — every slice merged, decided, dropped or moved, 2026-09-30–10-02; the last planned phase.** SAS Content upload/download and Copy/Paste, notebook cell results and a DataFrame grid, the SAS Server view, the Commands view, a snippet library, polish. The MCP server was removed before any release ([ADR-0044](docs/adr/0044-the-mcp-server-for-claude-code-is-removed.md)). Final PR [#245](https://github.com/Shai-Alit/sas-py-vscode/pull/245), squash `1e92dbd`; released in `v0.1.6`, 2026-10-02. `npm run verify` green (2,307 unit; coverage 96.70/96.36/96.66/96.70); `npm run test:integration` green (647 passing). Phase 13 housekeeping ran and closed 2026-10-02 (see above). | `docs/phases/phase-13.md` |
 | 14 — Workspace insight and concurrency | ✅ **done — 14a–14e all merged or decided, 2026-11-27–12-07.** Variables view ([ADR-0050](docs/adr/0050-variables-open-through-an-inspect-job.md)), Pylance "stub only" warning quieted, SAS Libraries and CAS trees refreshed by every run (ADR-0027 amended); 14e: no concurrency change, ADR-0012 stands. Final PR [#263](https://github.com/Shai-Alit/sas-py-vscode/pull/263), squash `cb4ba09`. `npm run verify` green (2,487 unit; coverage 96.96/96.41/96.44/96.96); `npm run test:integration` green (743 passing). Phase 14 housekeeping ran 2026-12-07 (see above). | `docs/phases/phase-14.md` |
 | 15 — Session idle timeout and keep-alive | ✅ **done — 15a and 15b merged 2026-12-16.** Session idle timeout per connection profile or for all profiles (0–480 minutes), **Set Session Idle Timeout** command; keep-alive not built; ADR-0012 amended. Final PR [#282](https://github.com/Shai-Alit/sas-py-vscode/pull/282), squash `c68df17`. `npm run verify` green (2,533 unit; coverage 97/96.47/96.5/97). Phase 15 housekeeping ran 2026-12-16 (see above). | `docs/phases/phase-15.md` |
-| 16 — Folder transfer in both directions | ✅ **done — 16a–16d merged 2026-12-16.** **Upload Folders...** ([ADR-0051](docs/adr/0051-folder-upload-merges-into-an-existing-folder.md)), multi-select **Download...**, drag-in from the OS, in both the SAS Content and SAS Server views. Final PR [#286](https://github.com/Shai-Alit/sas-py-vscode/pull/286), squash `f15eb82`. `npm run verify` green (2,551 unit; coverage 97.02/96.48/96.53/97.02); `npm run test:integration` green (823 passing). Phase 16 housekeeping ran 2026-12-16 (see above). | `docs/phases/phase-16.md` |
+| 16 — Folder transfer in both directions | ✅ **done — 16a–16d merged 2026-12-16.** **Upload Folders...** ([ADR-0051](docs/adr/0051-folder-upload-merges-into-an-existing-folder.md)), multi-select **Download...**, drag-in from the OS, in both the SAS Content and SAS Server views. Final PR [#286](https://github.com/Shai-Alit/sas-py-vscode/pull/286), squash `f15eb82`. `npm run verify` green (2,551 unit; coverage 97.02/96.48/96.53/97.02); `npm run test:integration` green (823 passing). Released in `v0.1.10`, 2026-12-16. Phase 16 housekeeping ran 2026-12-16 (see above). | `docs/phases/phase-16.md` |
 
 Each phase file bundles everything that phase needs: the plan section
 (architecture, scope), the runbook punch list (commands, order, barriers), and

@@ -472,6 +472,10 @@ final code. 16.24 confirms a drag within a view moves and never uploads.
 [PR #286](https://github.com/Shai-Alit/sas-py-vscode/pull/286), squash
 `f15eb82`. Phase 16 is complete; its housekeeping is in `STATUS.md`.
 
+**Released in `v0.1.10`, 2026-12-16,** from release PR
+[#288](https://github.com/Shai-Alit/sas-py-vscode/pull/288) (squash
+`b835b8f`; [GitHub Release](https://github.com/Shai-Alit/sas-py-vscode/releases/tag/v0.1.10)).
+
 ---
 
 ## Probe findings

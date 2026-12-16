@@ -1092,6 +1092,12 @@ carries the 1.0.0 version bump.
 > adds features. Three loose ends are carried forward, unscheduled, in
 > `STATUS.md`. See `docs/phases/phase-14.md`'s "14e decided" Runbook entry.
 
+> **Amended 2026-12-16 (Sean's own call): Phase 15 is opened.** A customer
+> asked for sessions to survive about two hours idle instead of about
+> fifteen minutes. Sean added a user-set idle timeout for this extension's
+> compute sessions, off by default. Still no 1.0, and releases stay in
+> preview. See `docs/phases/phase-15.md`.
+
 > **What 1.0 does not require.** The second execution backend does not
 > gate it. That work was all of Phase 13 when this paragraph was written
 > (renumbered from Phase 12 on 2026-09-22 — see the amendment above); since

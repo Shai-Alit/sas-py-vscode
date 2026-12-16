@@ -75,6 +75,16 @@ its new place.
 - **Upload Files...**, on a folder: pick one or more files on your computer
   to copy into it. A file whose name is already used in the folder is not
   uploaded.
+- **Upload Folders...**, on a folder: pick one or more folders on your
+  computer to copy into it, with everything inside them. If a folder of
+  exactly the same name is already there, the upload goes into it; the
+  SAS server tells `Data` and `data` apart, so those are two folders. A
+  file already there is never replaced, so running the same upload again
+  fills in only what is missing. A file with the name of a folder you are
+  uploading blocks that folder, and nothing inside it is sent. A name the
+  server cannot keep is left out: one longer than 255 bytes, or one ending
+  in a space. Symbolic links inside a folder are not followed. Above 500
+  files, you are asked before anything is sent.
 - **Download...**, on a file or folder: pick a folder on your computer to
   save it into. A folder comes with everything inside it. If something of
   the same name is already there, you are asked before files are

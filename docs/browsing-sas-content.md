@@ -94,6 +94,15 @@ Right-click an item in the tree for its actions:
   Viya's message says so. A file over 100 MB is refused before anything is
   sent. SAS Viya also refuses some file types outright (installers and
   Windows programs, by default), and its reason is shown.
+- **Upload Folders...** — on the same folders. Pick one or more folders on
+  your computer; each is copied into the folder with everything inside it,
+  subfolders included. If a folder of the same name is already there
+  (ignoring upper and lower case), the upload goes into it rather than
+  making a second one. A file already there is never replaced: it is
+  reported as not uploaded, and the rest carry on. So running the same
+  upload again after it was cancelled or interrupted fills in only what is
+  missing. Symbolic links inside a folder are not followed. Above 500
+  files, you are asked before anything is sent.
 - **Download...** — on any file or folder outside the **Recycle Bin**, and on
   **My Folder**; restore a recycled item first to download it. Pick a folder
   on your computer; the item is saved into it under its own name, and a

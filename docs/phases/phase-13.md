@@ -3133,6 +3133,12 @@ and nothing goes to a recycle bin. This extension sends the real `ETag`.
 Whether a directory's `ETag` changes when its contents do is Finding
 13.33.
 
+> **Superseded in part, 2026-12-16, by Finding 16.4**
+> ([`phase-16.md`](phase-16.md)): on `verde`, a directory `DELETE` with
+> `If-Match: ""` now answers `428`, `errorCode 5033`; the real `ETag`
+> still answers `204`. The file, `PUT` and rename lines above were not
+> re-probed.
+
 ### Finding 13.27 — A content write does not wait behind a running job (2026-10-01)
 
 **Documented:** nothing found.

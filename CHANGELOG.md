@@ -21,6 +21,12 @@ called out under **Changed** with a migration note.
   value wins. No administrator role is needed. Add and Edit Connection
   Profile ask for it too, and the "session ended" message names the
   command. The Python on Viya log says what the server applied.
+- **Upload Folders...** in the SAS Content and SAS Server views. Right-click
+  a folder and pick one or more folders on your computer: each is copied
+  with everything inside it, subfolders included. A folder already there
+  of the same name is added to, and a file already there is never
+  replaced, so running an interrupted upload again fills in what is
+  missing. You are asked before more than 500 files are sent.
 
 ### Fixed
 

@@ -14,6 +14,7 @@ import {
   MAX_SERVER_DOWNLOAD_DEPTH,
   MAX_SERVER_NAME_BYTES,
   planServerDownload,
+  planServerDownloads,
   sameServerName,
   serverUploadRules,
   type ServerListingAdapter,
@@ -66,6 +67,27 @@ function lister(
     },
   };
 }
+
+describe("planServerDownloads (16c)", () => {
+  it("plans each selected item once, leaving one inside a selected folder to its walk", async () => {
+    const adapter = lister({
+      "/tmp/data": [item("/tmp/data/a.csv", false)],
+    });
+    const result = await planServerDownloads(adapter, [
+      item("/tmp/data/a.csv", false),
+      item("/tmp/data", true),
+      item("/tmp/x.py", false),
+    ]);
+    assert.ok(result.ok);
+    assert.deepEqual(adapter.listed, ["/tmp/data"]);
+    assert.deepEqual(result.value.roots, ["data", "x.py"]);
+    assert.deepEqual(
+      result.value.files.map((file) => file.path),
+      [["data", "a.csv"], ["x.py"]],
+    );
+    assert.deepEqual(result.value.skipped, []);
+  });
+});
 
 describe("planServerDownload", () => {
   it("plans a file as itself, with no listing", async () => {

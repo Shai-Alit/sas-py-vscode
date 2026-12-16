@@ -22,6 +22,7 @@ import {
   uploadFolder,
 } from "../../../src/content/contentTransfer";
 import type { ContentItem } from "../../../src/content/types";
+import type { ConnectionProblemNode } from "../../../src/connectionProblemNode";
 
 /**
  * Upload and download (13a) — the `vscode` shell in `contentTransfer.ts`,
@@ -1363,6 +1364,406 @@ describe("SAS Content upload and download (13a)", () => {
         /Could not download "Destination"/,
       );
       assert.equal(holder.errors.length, 1);
+    });
+  });
+  describe("download several (16c)", () => {
+    function fileNamed(name: string, id: string): ContentItem {
+      return { ...file, id: `m-${id}`, name, uri: `/files/files/${id}` };
+    }
+
+    function folderNamed(name: string, id: string): ContentItem {
+      return {
+        ...folder,
+        id,
+        name,
+        uri: `/folders/folders/${id}`,
+      };
+    }
+
+    it("writes each selected item under its own name, and counts the items", async () => {
+      const holder = harness({
+        getChildItems: () => Promise.resolve(ok([fileNamed("main.py", "f2")])),
+        downloadFileContent: (href) =>
+          Promise.resolve(ok(bytesOf(href.endsWith("f2") ? "main" : "top"))),
+      });
+      holder.pick = [vscode.Uri.file(dir)];
+      holder.infoAnswer = "Show in Folder";
+
+      await withStubs(holder, () =>
+        download(holder.deps, file, [file, folder]),
+      );
+
+      assert.equal(fs.readFileSync(path.join(dir, "model.py"), "utf8"), "top");
+      assert.equal(
+        fs.readFileSync(path.join(dir, "Destination", "main.py"), "utf8"),
+        "main",
+      );
+      assert.deepEqual(holder.info, ["Downloaded 2 files from 2 items."]);
+      assert.equal(holder.commands.length, 1);
+      const [revealed] = holder.commands;
+      assert.ok(revealed?.arg instanceof vscode.Uri);
+      assert.equal(
+        revealed.arg.fsPath.toLowerCase(),
+        path.join(dir, "model.py").toLowerCase(),
+      );
+    });
+
+    it("acts on the clicked item alone when it is not part of the selection", async () => {
+      const holder = harness({
+        getChildItems: () => {
+          throw new Error("getChildItems should not be called");
+        },
+        downloadFileContent: () => Promise.resolve(ok(bytesOf("x"))),
+      });
+      holder.pick = [vscode.Uri.file(dir)];
+
+      await withStubs(holder, () => download(holder.deps, file, [folder]));
+
+      assert.deepEqual(holder.info, ['Downloaded 1 file from "model.py".']);
+      assert.equal(fs.existsSync(path.join(dir, "Destination")), false);
+    });
+
+    it("downloads a selected file inside a selected folder once, inside the folder", async () => {
+      const inner = fileNamed("main.py", "f2");
+      const holder = harness({
+        getChildItems: () => Promise.resolve(ok([inner])),
+        downloadFileContent: () => Promise.resolve(ok(bytesOf("x"))),
+      });
+      holder.pick = [vscode.Uri.file(dir)];
+
+      await withStubs(holder, () =>
+        download(holder.deps, inner, [inner, folder]),
+      );
+
+      assert.ok(fs.existsSync(path.join(dir, "Destination", "main.py")));
+      assert.equal(fs.existsSync(path.join(dir, "main.py")), false);
+      assert.deepEqual(holder.info, ['Downloaded 1 file from "Destination".']);
+    });
+
+    it("asks once before replacing several items already there, and writes nothing when declined", async () => {
+      fs.writeFileSync(path.join(dir, "model.py"), "mine");
+      fs.mkdirSync(path.join(dir, "Destination"));
+      const holder = harness({
+        getChildItems: () => Promise.resolve(ok([])),
+        downloadFileContent: () => {
+          throw new Error("downloadFileContent should not be called");
+        },
+      });
+      holder.pick = [vscode.Uri.file(dir)];
+
+      await withStubs(holder, () =>
+        download(holder.deps, file, [file, folder]),
+      );
+
+      assert.deepEqual(holder.warnings, [
+        '"model.py" and 1 more already exist in the folder you chose. Replace them?',
+      ]);
+      assert.equal(fs.readFileSync(path.join(dir, "model.py"), "utf8"), "mine");
+      assert.deepEqual(holder.info, []);
+    });
+
+    it("leaves out a recycled item in the selection, and says so", async () => {
+      const recycled: ContentItem = {
+        ...folderNamed("old", "old"),
+        inRecycleBin: true,
+      };
+      const holder = harness({
+        downloadFileContent: () => Promise.resolve(ok(bytesOf("x"))),
+      });
+      holder.pick = [vscode.Uri.file(dir)];
+
+      await withStubs(holder, () =>
+        download(holder.deps, file, [file, recycled]),
+      );
+
+      assert.deepEqual(holder.info, [
+        'Downloaded 1 file from "model.py". 1 item was left out. See the Python on Viya log for which, and why.',
+      ]);
+      assert.deepEqual(holder.warns, [
+        'SAS Content: "old" was not downloaded. "old" is in the Recycle Bin. Restore it to download it.',
+      ]);
+    });
+
+    it("refuses a recycled item chosen alone, before any dialog", async () => {
+      const holder = harness({});
+
+      await withStubs(holder, () =>
+        download(holder.deps, { ...file, inRecycleBin: true }),
+      );
+
+      assert.equal(holder.dialogs, 0);
+      assert.deepEqual(holder.errorToasts, [
+        '"model.py" is in the Recycle Bin. Restore it to download it.',
+      ]);
+    });
+
+    it("reports a second selected item of the same name as left out", async () => {
+      const holder = harness({
+        downloadFileContent: () => Promise.resolve(ok(bytesOf("x"))),
+      });
+      holder.pick = [vscode.Uri.file(dir)];
+      const twin = fileNamed("MODEL.py", "f9");
+
+      await withStubs(holder, () => download(holder.deps, file, [file, twin]));
+
+      assert.deepEqual(holder.info, [
+        'Downloaded 1 file from "model.py". 1 item was left out. See the Python on Viya log for which, and why.',
+      ]);
+      assert.equal(holder.warns.length, 1);
+      assert.match(holder.warns[0] ?? "", /"MODEL\.py" was not downloaded/);
+    });
+
+    it("says several folders with no files were created as folders only", async () => {
+      const holder = harness({
+        getChildItems: () => Promise.resolve(ok([])),
+      });
+      holder.pick = [vscode.Uri.file(dir)];
+      const other = folderNamed("Other", "other");
+
+      await withStubs(holder, () =>
+        download(holder.deps, folder, [folder, other]),
+      );
+
+      assert.ok(fs.statSync(path.join(dir, "Other")).isDirectory());
+      assert.deepEqual(holder.info, [
+        "Downloaded 2 items. They have no files, so only their folders were created.",
+      ]);
+    });
+
+    it("counts one file from several items in the singular", async () => {
+      const holder = harness({
+        getChildItems: () => Promise.resolve(ok([])),
+        downloadFileContent: () => Promise.resolve(ok(bytesOf("x"))),
+      });
+      holder.pick = [vscode.Uri.file(dir)];
+
+      await withStubs(holder, () =>
+        download(holder.deps, file, [file, folder]),
+      );
+
+      assert.deepEqual(holder.info, ["Downloaded 1 file from 2 items."]);
+    });
+
+    it("words a failed listing for several items in the plural", async () => {
+      const holder = harness({
+        getChildItems: () =>
+          Promise.resolve({
+            ok: false,
+            reason: "forbidden",
+            problem: { code: "forbidden", error: { status: 403 } },
+          }),
+      });
+      holder.pick = [vscode.Uri.file(dir)];
+
+      await withStubs(holder, () =>
+        download(holder.deps, folder, [folder, file]),
+      );
+
+      assert.equal(holder.errorToasts.length, 1);
+      assert.match(
+        holder.errorToasts[0] ?? "",
+        /^Could not download 2 items\. /,
+      );
+      assert.equal(holder.errors.length, 1);
+    });
+
+    it("says a cancel while listing several items cancelled them", async () => {
+      const holder = harness({
+        getChildItems: () => {
+          holder.cancel();
+          return Promise.resolve(abortedResult<readonly ContentItem[]>());
+        },
+      });
+      holder.fakeProgress = true;
+      holder.pick = [vscode.Uri.file(dir)];
+
+      await withStubs(holder, () =>
+        download(holder.deps, folder, [folder, file]),
+      );
+
+      assert.deepEqual(holder.info, ["Download of 2 items cancelled."]);
+    });
+
+    it("gives the count of several items when one file fails, and when more do", async () => {
+      const three = [
+        fileNamed("a.py", "fa"),
+        fileNamed("b.py", "fb"),
+        fileNamed("c.py", "fc"),
+      ];
+      for (const failing of [["fa"], ["fa", "fc"]]) {
+        const holder = harness({
+          downloadFileContent: (href) =>
+            Promise.resolve(
+              failing.some((id) => href.endsWith(id))
+                ? {
+                    ok: false,
+                    reason: "gone",
+                    problem: {
+                      code: "content-rejected",
+                      error: { status: 404 },
+                    },
+                  }
+                : ok(bytesOf("x")),
+            ),
+        });
+        holder.pick = [vscode.Uri.file(dir)];
+
+        await withStubs(holder, () => download(holder.deps, three[0], three));
+
+        assert.equal(holder.errorToasts.length, 1);
+        if (failing.length === 1) {
+          assert.match(
+            holder.errorToasts[0] ?? "",
+            /^Downloaded 2 of 3 files from 3 items\. Could not download "a\.py"\./,
+          );
+        } else {
+          assert.equal(
+            holder.errorToasts[0],
+            "Downloaded 1 of 3 files from 3 items. The rest could not be downloaded. See the Python on Viya log for details.",
+          );
+        }
+        for (const name of ["a.py", "b.py", "c.py"]) {
+          fs.rmSync(path.join(dir, name), { force: true });
+        }
+      }
+    });
+
+    it("gives the count of several items when cancelled partway, with and without a failure", async () => {
+      const three = [
+        fileNamed("a.py", "fa"),
+        fileNamed("b.py", "fb"),
+        fileNamed("c.py", "fc"),
+      ];
+      for (const firstFails of [false, true]) {
+        const holder = harness({
+          downloadFileContent: (href) => {
+            if (href.endsWith("fb")) {
+              holder.cancel();
+              return Promise.resolve(abortedResult<FileContent>());
+            }
+            return Promise.resolve(
+              firstFails
+                ? {
+                    ok: false,
+                    reason: "gone",
+                    problem: {
+                      code: "content-rejected",
+                      error: { status: 404 },
+                    },
+                  }
+                : ok(bytesOf("x")),
+            );
+          },
+        });
+        holder.fakeProgress = true;
+        holder.pick = [vscode.Uri.file(dir)];
+
+        await withStubs(holder, () => download(holder.deps, three[0], three));
+
+        assert.deepEqual(holder.info, [
+          firstFails
+            ? "Download of 3 items cancelled. 0 of 3 files were downloaded, and 1 could not be. See the Python on Viya log for details."
+            : "Download of 3 items cancelled. 1 of 3 files were downloaded.",
+        ]);
+        fs.rmSync(path.join(dir, "a.py"), { force: true });
+      }
+    });
+
+    it("ignores a problem node selected with real items", async () => {
+      const problem: ConnectionProblemNode = {
+        kind: "connectionProblem",
+        message: "SAS Viya could not be reached.",
+        retryCommand: "pythonOnViya.refreshContentExplorer",
+      };
+      const holder = harness({
+        downloadFileContent: () => Promise.resolve(ok(bytesOf("x"))),
+      });
+      holder.pick = [vscode.Uri.file(dir)];
+
+      await withStubs(holder, () =>
+        download(holder.deps, file, [file, problem]),
+      );
+
+      assert.deepEqual(holder.info, ['Downloaded 1 file from "model.py".']);
+      assert.deepEqual(holder.warns, []);
+    });
+
+    it("says none can be downloaded, before any dialog, when every selected item is refused", async () => {
+      const holder = harness({});
+      const a: ContentItem = { ...file, inRecycleBin: true };
+      const b: ContentItem = {
+        ...folderNamed("old", "old"),
+        inRecycleBin: true,
+      };
+
+      await withStubs(holder, () => download(holder.deps, a, [a, b]));
+
+      assert.equal(holder.dialogs, 0);
+      assert.deepEqual(holder.errorToasts, [
+        "None of the 2 selected items can be downloaded. See the Python on Viya log for why.",
+      ]);
+      assert.equal(holder.warns.length, 2);
+    });
+
+    it("names the count, and logs the folder, when a folder cannot be created for several items", async () => {
+      fs.writeFileSync(path.join(dir, "Other"), "in the way");
+      const holder = harness({
+        getChildItems: () => Promise.resolve(ok([])),
+        downloadFileContent: () => {
+          throw new Error("downloadFileContent should not be called");
+        },
+      });
+      holder.pick = [vscode.Uri.file(dir)];
+      holder.confirm = "Replace";
+      const other = folderNamed("Other", "other");
+
+      await withStubs(holder, () => download(holder.deps, file, [file, other]));
+
+      assert.deepEqual(holder.errorToasts, [
+        "Could not download 2 items. A folder could not be created on this computer.",
+      ]);
+      assert.equal(holder.errors.length, 1);
+      assert.match(holder.errors[0] ?? "", /download of "Other" failed/);
+    });
+
+    it("says the chosen folder could not be checked, for one item and for several", async () => {
+      for (const several of [false, true]) {
+        const holder = harness({
+          getChildItems: () => Promise.resolve(ok([])),
+        });
+        // No file system serves this scheme, so checking for an existing
+        // item fails with something other than "not found".
+        holder.pick = [vscode.Uri.parse("pyviya-none:/destination")];
+
+        await withStubs(holder, () =>
+          download(holder.deps, file, several ? [file, folder] : undefined),
+        );
+
+        assert.deepEqual(holder.errorToasts, [
+          several
+            ? "Could not download 2 items. The folder you chose could not be checked."
+            : 'Could not download "model.py". The folder you chose could not be checked.',
+        ]);
+        assert.equal(holder.errors.length, 1);
+      }
+    });
+
+    it("says only that several items were cancelled when there was one file to fetch", async () => {
+      const holder = harness({
+        getChildItems: () => Promise.resolve(ok([])),
+        downloadFileContent: () => {
+          holder.cancel();
+          return Promise.resolve(abortedResult<FileContent>());
+        },
+      });
+      holder.fakeProgress = true;
+      holder.pick = [vscode.Uri.file(dir)];
+
+      await withStubs(holder, () =>
+        download(holder.deps, file, [file, folder]),
+      );
+
+      assert.deepEqual(holder.info, ["Download of 2 items cancelled."]);
     });
   });
 });

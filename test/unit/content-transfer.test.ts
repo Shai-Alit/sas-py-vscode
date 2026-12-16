@@ -8,8 +8,9 @@ import {
   isDownloadable,
   isSafeLocalName,
   planDownload,
+  planDownloads,
 } from "../../src/content/transfer";
-import { type ContentItem } from "../../src/content/types";
+import { SAS_CONTENT_ROOT, type ContentItem } from "../../src/content/types";
 import {
   contentFail,
   contentOk,
@@ -146,6 +147,21 @@ describe("content/transfer", () => {
         false,
       );
       assert.equal(isDownloadable({ ...base, uri: undefined }), false);
+    });
+
+    it("refuses the root, My Favorites, the Recycle Bin and anything in it, and accepts My Folder (16c)", () => {
+      const delegate = (type: string): ContentItem => ({
+        id: type,
+        name: type,
+        type,
+        links: [{ rel: "self", href: `/folders/folders/${type}` }],
+      });
+      assert.equal(isDownloadable(SAS_CONTENT_ROOT), false);
+      assert.equal(isDownloadable(delegate("favoritesFolder")), false);
+      assert.equal(isDownloadable(delegate("trashFolder")), false);
+      assert.equal(isDownloadable({ ...base, inRecycleBin: true }), false);
+      assert.equal(isDownloadable({ ...topFolder, inRecycleBin: true }), false);
+      assert.equal(isDownloadable(delegate("myFolder")), true);
     });
   });
 
@@ -346,6 +362,181 @@ describe("content/transfer", () => {
         },
       ]);
       const result = await planDownload(adapter, topFolder);
+      assert.ok(!result.ok);
+      assert.equal(result.problem.code, "forbidden");
+    });
+  });
+
+  describe("planDownloads (16c)", () => {
+    function fileItem(name: string, id: string): ContentItem {
+      return {
+        id: `m-${name}`,
+        name,
+        type: "child",
+        contentType: "file",
+        uri: `/files/files/${id}`,
+        links: [],
+      };
+    }
+
+    const subFolder: ContentItem = {
+      id: "sub",
+      name: "data",
+      type: "child",
+      contentType: "folder",
+      uri: SUB,
+      links: [{ rel: "members", href: `${SUB}/members`, method: "GET" }],
+    };
+
+    it("plans each chosen item under its own name, in the order chosen", async () => {
+      const { adapter } = adapterWith([
+        {
+          when: `${TOP}/members`,
+          reply: contentOk(listing([fileMember("b.py", "f2")])),
+        },
+      ]);
+      const result = await planDownloads(adapter, [
+        fileItem("a.py", "f1"),
+        topFolder,
+      ]);
+      assert.ok(result.ok);
+      assert.deepEqual(result.value, {
+        roots: ["a.py", "Project"],
+        folders: [["Project"]],
+        files: [
+          { path: ["a.py"], source: "/files/files/f1" },
+          { path: ["Project", "b.py"], source: "/files/files/f2" },
+        ],
+        skipped: [],
+      });
+    });
+
+    it("leaves a chosen item inside a chosen folder to the folder's walk, whichever comes first", async () => {
+      for (const order of ["folder first", "file first"]) {
+        const { adapter } = adapterWith([
+          {
+            when: `${TOP}/members`,
+            reply: contentOk(listing([fileMember("main.py", "f1")])),
+          },
+        ]);
+        const main = fileItem("main.py", "f1");
+        const result = await planDownloads(
+          adapter,
+          order === "folder first" ? [topFolder, main] : [main, topFolder],
+        );
+        assert.ok(result.ok, order);
+        assert.deepEqual(result.value.roots, ["Project"], order);
+        assert.deepEqual(
+          result.value.files.map((f) => f.path),
+          [["Project", "main.py"]],
+          order,
+        );
+        assert.deepEqual(result.value.skipped, [], order);
+      }
+    });
+
+    it("does not walk a chosen folder that an earlier one's walk already listed", async () => {
+      const { adapter, calls } = adapterWith([
+        {
+          when: `${TOP}/members`,
+          reply: contentOk(listing([folderMember("data", SUB)])),
+        },
+        {
+          when: `${SUB}/members`,
+          reply: contentOk(listing([fileMember("in.csv", "f3")])),
+        },
+      ]);
+      const result = await planDownloads(adapter, [topFolder, subFolder]);
+      assert.ok(result.ok);
+      assert.equal(
+        calls.filter((c) => c.href.startsWith(`${SUB}/members`)).length,
+        1,
+      );
+      assert.deepEqual(result.value.roots, ["Project"]);
+      assert.deepEqual(result.value.folders, [
+        ["Project"],
+        ["Project", "data"],
+      ]);
+    });
+
+    it("plans an item chosen twice once, such as a folder and its favourite", async () => {
+      const { adapter, calls } = adapterWith([
+        { when: `${TOP}/members`, reply: contentOk(listing([])) },
+      ]);
+      const result = await planDownloads(adapter, [
+        topFolder,
+        { ...topFolder, id: "fav", type: "reference" },
+      ]);
+      assert.ok(result.ok);
+      assert.equal(calls.length, 1);
+      assert.deepEqual(result.value.roots, ["Project"]);
+      assert.deepEqual(result.value.skipped, []);
+    });
+
+    it("reports a second chosen item of the same name, ignoring case, as duplicate-name", async () => {
+      const { adapter } = adapterWith([]);
+      const result = await planDownloads(adapter, [
+        fileItem("Report.csv", "f1"),
+        fileItem("report.csv", "f2"),
+      ]);
+      assert.ok(result.ok);
+      assert.deepEqual(result.value.roots, ["Report.csv"]);
+      assert.deepEqual(
+        result.value.files.map((f) => f.source),
+        ["/files/files/f1"],
+      );
+      assert.deepEqual(result.value.skipped, [
+        { path: ["report.csv"], reason: "duplicate-name" },
+      ]);
+    });
+
+    it("does not download beside its folder a chosen item the folder's walk left out", async () => {
+      const { adapter } = adapterWith([
+        {
+          when: `${TOP}/members`,
+          reply: contentOk(
+            listing([
+              fileMember("Report.csv", "f1"),
+              fileMember("report.csv", "f2"),
+            ]),
+          ),
+        },
+      ]);
+      const result = await planDownloads(adapter, [
+        topFolder,
+        fileItem("report.csv", "f2"),
+      ]);
+      assert.ok(result.ok);
+      assert.deepEqual(result.value.roots, ["Project"]);
+      assert.deepEqual(result.value.skipped, [
+        { path: ["Project", "report.csv"], reason: "duplicate-name" },
+      ]);
+    });
+
+    it("writes nothing for a chosen item whose own name is unsafe, and names no root for it", async () => {
+      const { adapter } = adapterWith([]);
+      const result = await planDownloads(adapter, [
+        fileItem("CON", "f1"),
+        fileItem("ok.py", "f2"),
+      ]);
+      assert.ok(result.ok);
+      assert.deepEqual(result.value.roots, ["ok.py"]);
+      assert.deepEqual(result.value.skipped, [
+        { path: ["CON"], reason: "unsafe-name" },
+      ]);
+    });
+
+    it("fails the whole plan when any chosen folder's listing fails", async () => {
+      const { adapter } = adapterWith([
+        {
+          when: `${TOP}/members`,
+          reply: contentFail({ code: "forbidden", error: { status: 403 } }),
+        },
+      ]);
+      const result = await planDownloads(adapter, [
+        fileItem("a.py", "f1"),
+        topFolder,
+      ]);
       assert.ok(!result.ok);
       assert.equal(result.problem.code, "forbidden");
     });

@@ -4,11 +4,11 @@
 /**
  * The SAS Server view's context-menu commands that change files (13p-ii):
  * New Folder, New File, Rename, Delete, Upload Files, Upload Folders (16b)
- * and Download.
+ * and Download, which takes a multi-selection (16c).
  *
  * A thin `vscode` shell, the same shape as `src/content/contentCommands.ts`.
  * Each call is a `ServerAdapter` method, unit-tested; upload and download are
- * 13a's `uploadFiles` and `downloadItem` and 16b's `uploadFolders`
+ * 13a's `uploadFiles`, 16c's `downloadItems` and 16b's `uploadFolders`
  * (`src/content/contentTransfer.ts`) over {@link serverTransferEndpoint}.
  *
  * Where it differs from SAS Content:
@@ -21,6 +21,11 @@
  * - **Download obeys the context's `allowDownload`** (upstream's attribute).
  *   The menu hides it; the command checks again, since a keybinding or the
  *   palette could still reach it.
+ * - **Only Download acts on a multi-selection** (16c). The view selects
+ *   several items, and VS Code passes the selection to every command on it,
+ *   but every other command here reads only the item clicked, and
+ *   `package.json` offers none of them while several are selected, as SAS
+ *   Content's menus do.
  *
  * Every change refreshes the whole tree: a node's identity is its path
  * (`serverTree.ts`), so the expansion VS Code keeps survives the reload.
@@ -29,7 +34,8 @@
 import * as vscode from "vscode";
 
 import {
-  downloadItem,
+  downloadItems,
+  selectionOf,
   uploadFiles,
   uploadFolders,
   type TransferEndpoint,
@@ -46,7 +52,7 @@ import { describeServerProblem, type ServerProblem } from "./problems";
 import { isServerTreeItem, type ServerTreeItem } from "./serverTree";
 import {
   findServerFolder,
-  planServerDownload,
+  planServerDownloads,
   sameServerName,
   serverUploadRules,
 } from "./transfer";
@@ -109,7 +115,8 @@ export function registerServerCommands(
     ),
     vscode.commands.registerCommand(
       DOWNLOAD_SERVER_ITEM_COMMAND,
-      (node?: unknown) => downloadServerItem(deps, node),
+      (node?: unknown, selected?: unknown) =>
+        downloadServerItem(deps, node, selected),
     ),
   );
 }
@@ -299,10 +306,13 @@ export async function uploadFolderToServerFolder(
   );
 }
 
-/** "Download…" on a file or folder. */
+/** "Download…" on a file or folder, or on several (16c). `selected` is the
+ * view's selection, as VS Code passes it; anything in it that is not an item
+ * from the clicked item's profile is ignored. */
 export async function downloadServerItem(
   deps: ServerCommandDeps,
   target: unknown,
+  selected?: unknown,
 ): Promise<void> {
   if (!deps.downloadAllowed()) {
     void vscode.window.showErrorMessage(
@@ -314,9 +324,17 @@ export async function downloadServerItem(
   }
   const resolved = resolve(deps, target);
   if (resolved === undefined) return;
-  await downloadItem(
+  const { profileId } = resolved.node;
+  const nodes = selectionOf<unknown>(
+    target,
+    Array.isArray(selected) ? (selected as readonly unknown[]) : undefined,
+  ).filter(
+    (node): node is ServerTreeItem =>
+      isServerTreeItem(node) && node.profileId === profileId,
+  );
+  await downloadItems(
     serverTransferEndpoint(deps, resolved.adapter),
-    resolved.node.item,
+    nodes.map((node) => node.item),
   );
 }
 
@@ -342,7 +360,8 @@ export function serverTransferEndpoint(
       findServerFolder(adapter, parent, name, signal),
     createFolder: (parent, name, signal) =>
       adapter.createFolder(parent, name, { signal }),
-    planDownload: (item, signal) => planServerDownload(adapter, item, signal),
+    planDownload: (items, signal) =>
+      planServerDownloads(adapter, items, signal),
     readFile: (item, signal) => adapter.downloadFile(item, { signal }),
     downloadObjection: (item) =>
       isSafeLocalName(item.name)

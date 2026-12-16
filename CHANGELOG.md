@@ -27,6 +27,12 @@ called out under **Changed** with a migration note.
   of the same name is added to, and a file already there is never
   replaced, so running an interrupted upload again fills in what is
   missing. You are asked before more than 500 files are sent.
+- **Download several items at once** in the SAS Content and SAS Server
+  views. Select files and folders with Ctrl-click or Shift-click, then
+  right-click one of them and choose **Download...**: everything selected
+  is saved into the folder you pick, with one question if any of it is
+  already there. In the SAS Server view, several items can now be
+  selected, which also lets you drag several onto a folder to move them.
 
 ### Fixed
 

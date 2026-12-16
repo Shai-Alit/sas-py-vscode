@@ -690,7 +690,7 @@
         },
         {
           "command": "pythonOnViya.downloadContentItem",
-          "when": "view == pythonOnViya.contentExplorer && (viewItem =~ /^sasContent:(folder|file)(\\.fav)?$/ || viewItem == sasContent:myFolder) && !listMultiSelection",
+          "when": "view == pythonOnViya.contentExplorer && (viewItem =~ /^sasContent:(folder|file)(\\.fav)?$/ || viewItem == sasContent:myFolder)",
           "group": "3_transfer@3"
         },
         {
@@ -770,22 +770,22 @@
         },
         {
           "command": "pythonOnViya.createServerFolder",
-          "when": "view == pythonOnViya.serverExplorer && viewItem =~ /^sasServer:(root|folder)$/",
+          "when": "view == pythonOnViya.serverExplorer && viewItem =~ /^sasServer:(root|folder)$/ && !listMultiSelection",
           "group": "1_new@1"
         },
         {
           "command": "pythonOnViya.createServerFile",
-          "when": "view == pythonOnViya.serverExplorer && viewItem =~ /^sasServer:(root|folder)$/",
+          "when": "view == pythonOnViya.serverExplorer && viewItem =~ /^sasServer:(root|folder)$/ && !listMultiSelection",
           "group": "1_new@2"
         },
         {
           "command": "pythonOnViya.uploadToServerFolder",
-          "when": "view == pythonOnViya.serverExplorer && viewItem =~ /^sasServer:(root|folder)$/",
+          "when": "view == pythonOnViya.serverExplorer && viewItem =~ /^sasServer:(root|folder)$/ && !listMultiSelection",
           "group": "3_transfer@1"
         },
         {
           "command": "pythonOnViya.uploadFolderToServerFolder",
-          "when": "view == pythonOnViya.serverExplorer && viewItem =~ /^sasServer:(root|folder)$/",
+          "when": "view == pythonOnViya.serverExplorer && viewItem =~ /^sasServer:(root|folder)$/ && !listMultiSelection",
           "group": "3_transfer@2"
         },
         {
@@ -795,17 +795,17 @@
         },
         {
           "command": "pythonOnViya.copyServerPath",
-          "when": "view == pythonOnViya.serverExplorer && viewItem =~ /^sasServer:/",
+          "when": "view == pythonOnViya.serverExplorer && viewItem =~ /^sasServer:/ && !listMultiSelection",
           "group": "6_copypath"
         },
         {
           "command": "pythonOnViya.renameServerItem",
-          "when": "view == pythonOnViya.serverExplorer && viewItem =~ /^sasServer:(folder|file)(\\.readOnly)?$/",
+          "when": "view == pythonOnViya.serverExplorer && viewItem =~ /^sasServer:(folder|file)(\\.readOnly)?$/ && !listMultiSelection",
           "group": "7_modify@1"
         },
         {
           "command": "pythonOnViya.deleteServerItem",
-          "when": "view == pythonOnViya.serverExplorer && viewItem =~ /^sasServer:(folder|file)(\\.readOnly)?$/",
+          "when": "view == pythonOnViya.serverExplorer && viewItem =~ /^sasServer:(folder|file)(\\.readOnly)?$/ && !listMultiSelection",
           "group": "7_modify@2"
         }
       ],

@@ -16,14 +16,15 @@
  * pick both, so this extension has two commands everywhere. What it sends is
  * planned by `src/content/upload.ts`, unit-tested; a folder whose name is
  * already taken is merged into, not refused (ADR-0051), which upstream does
- * not do.
+ * not do. 16c downloads a multi-selection ({@link downloadItems}), where 13a
+ * downloaded one item: upstream's `downloadContentItems` does too.
  *
- * A thin `vscode` shell. {@link uploadFiles} and {@link downloadItem} talk to
+ * A thin `vscode` shell. {@link uploadFiles} and {@link downloadItems} talk to
  * a view only through a {@link TransferEndpoint}: create a file with its
  * bytes, plan a download, read a file's bytes, and word a problem. SAS
  * Content's endpoint is {@link contentTransferEndpoint}, over
  * `ContentAdapter.createFile` and `downloadFileContent` and
- * `src/content/transfer.ts`'s `planDownload`; the SAS Server view's is in
+ * `src/content/transfer.ts`'s `planDownloads`; the SAS Server view's is in
  * `src/server/serverCommands.ts`. What a folder download writes is decided by
  * the shared planner, unit-tested. This file picks the files or the
  * destination, reads and writes the local disk through `vscode.workspace.fs`,
@@ -38,6 +39,10 @@
 
 import * as vscode from "vscode";
 
+import {
+  isConnectionProblemNode,
+  type ConnectionProblemNode,
+} from "../connectionProblemNode";
 import { MAX_TRANSFER_BYTES, type ContentAdapter } from "./adapter";
 import { type ContentCommandDeps } from "./contentCommands";
 import { type ContentResult } from "./client";
@@ -46,8 +51,8 @@ import { describeContentProblem, type ContentProblem } from "./problems";
 import {
   isDownloadable,
   isSafeLocalName,
-  planDownload,
-  type DownloadPlan,
+  planDownloads,
+  type SelectionPlan,
   type SkipReason,
 } from "./transfer";
 import { isContainer, type ContentItem } from "./types";
@@ -79,7 +84,10 @@ export function registerContentTransferCommands(
     ),
     vscode.commands.registerCommand(
       "pythonOnViya.downloadContentItem",
-      (item?: ContentItem) => download(deps, item),
+      (
+        item?: ContentItem,
+        selected?: readonly (ContentItem | ConnectionProblemNode)[],
+      ) => download(deps, item, selected),
     ),
   );
 }
@@ -90,7 +98,7 @@ export type TransferOutcome<T, P> =
   | { readonly ok: false; readonly problem: P };
 
 /**
- * What {@link uploadFiles}, {@link uploadFolders} and {@link downloadItem}
+ * What {@link uploadFiles}, {@link uploadFolders} and {@link downloadItems}
  * need from a view. `I` is an item in its tree, `S` what a file's bytes are
  * read from, `P` a problem.
  */
@@ -128,16 +136,18 @@ export interface TransferEndpoint<I, S, P> {
     name: string,
     signal: AbortSignal,
   ): Promise<TransferOutcome<I, P>>;
+  /** Plans the download of the chosen items, as `planTreeDownloads` does. */
   planDownload(
-    item: I,
+    items: readonly I[],
     signal: AbortSignal,
-  ): Promise<TransferOutcome<DownloadPlan<S>, P>>;
+  ): Promise<TransferOutcome<SelectionPlan<S>, P>>;
   readFile(
     source: S,
     signal: AbortSignal,
   ): Promise<TransferOutcome<Uint8Array, P>>;
   /** Why `item` cannot be downloaded at all, as a sentence for the user, or
-   * `undefined` when it can. Checked before the folder picker opens. */
+   * `undefined` when it can. Checked before the folder picker opens. In a
+   * multi-selection, an item with an objection is left out and reported. */
   downloadObjection(item: I): string | undefined;
   /** The problem as a sentence for the user. */
   problemMessage(problem: P): string;
@@ -195,12 +205,18 @@ export function contentTransferEndpoint(
     },
     createFolder: (parent, name, signal) =>
       adapter.createFolder(parent, name, signal),
-    planDownload: (item, signal) => planDownload(adapter, item, signal),
+    planDownload: (items, signal) => planDownloads(adapter, items, signal),
     readFile: async (href, signal) => {
       const result = await adapter.downloadFileContent(href, signal);
       return result.ok ? { ok: true, value: result.value.bytes } : result;
     },
     downloadObjection: (item) => {
+      if (item.inRecycleBin === true) {
+        return vscode.l10n.t(
+          '"{0}" is in the Recycle Bin. Restore it to download it.',
+          item.name,
+        );
+      }
       if (!isDownloadable(item)) {
         return vscode.l10n.t(
           '"{0}" can\'t be downloaded. Only files and folders can be.',
@@ -249,17 +265,37 @@ export async function uploadFolder(
   await uploadFolders(contentTransferEndpoint(deps, adapter), folder);
 }
 
-/** "Download…" on a SAS Content file or folder. */
+/** "Download…" on a SAS Content file or folder, or on several (16c). */
 export async function download(
   deps: ContentCommandDeps,
   item: ContentItem | undefined,
+  selected?: readonly (ContentItem | ConnectionProblemNode)[],
 ): Promise<void> {
   const adapter = deps.adapter();
   if (adapter === undefined || item === undefined) {
     reportNoTarget(adapter);
     return;
   }
-  await downloadItem(contentTransferEndpoint(deps, adapter), item);
+  // A failed folder's problem node can be selected with real items; it is
+  // not an item, so it is not part of the download.
+  const items = selectionOf<ContentItem | ConnectionProblemNode>(
+    item,
+    selected,
+  ).filter((node): node is ContentItem => !isConnectionProblemNode(node));
+  await downloadItems(contentTransferEndpoint(deps, adapter), items);
+}
+
+/**
+ * What a tree's context-menu command acts on (16c): the whole selection when
+ * the clicked item is part of it, otherwise the clicked item alone. VS Code
+ * passes the clicked item first and the selection second. This is upstream's
+ * `treeViewSelections` rule.
+ */
+export function selectionOf<T>(
+  clicked: T,
+  selected: readonly T[] | undefined,
+): readonly T[] {
+  return selected?.includes(clicked) === true ? selected : [clicked];
 }
 
 /** One file that did not transfer, and the localised reason. */
@@ -785,25 +821,69 @@ export async function uploadLocalItems<I, S, P>(
   void vscode.window.showErrorMessage(withLeftOut(message, skipped));
 }
 
+/** One chosen item the download leaves out before planning, and why. */
+interface Objection {
+  readonly name: string;
+  readonly reason: string;
+}
+
 /**
- * Picks a local folder and writes `item` into it under its own name — a
- * folder with everything below it. Asks first when something of that name is
- * already there; replacing a folder overwrites the files the download brings
- * and leaves everything else in it alone.
+ * Picks a local folder and writes each of `items` into it under its own name
+ * — a folder with everything below it. 13a downloaded one item; 16c passes a
+ * multi-selection.
+ *
+ * In order: an item the endpoint objects to is refused, or with others chosen
+ * left out and reported; the folder is picked; the download is planned
+ * (`planTreeDownloads`), which drops an item already inside another chosen
+ * folder; one question asks before replacing whatever of those names is
+ * already there; then the folders are created and the files written.
+ * Replacing a folder overwrites the files the download brings and leaves
+ * everything else in it alone.
  */
-export async function downloadItem<I, S, P>(
+export async function downloadItems<I, S, P>(
   endpoint: TransferEndpoint<I, S, P>,
-  item: I,
+  items: readonly I[],
 ): Promise<void> {
-  const itemName = endpoint.nameOf(item);
-  const objection = endpoint.downloadObjection(item);
-  if (objection !== undefined) {
-    void vscode.window.showErrorMessage(objection);
+  const chosen: I[] = [];
+  const objections: Objection[] = [];
+  for (const item of items) {
+    const reason = endpoint.downloadObjection(item);
+    if (reason === undefined) chosen.push(item);
+    else objections.push({ name: endpoint.nameOf(item), reason });
+  }
+  const [first] = chosen;
+  if (first === undefined) {
+    const [objection] = objections;
+    if (objection === undefined) return;
+    if (objections.length === 1) {
+      void vscode.window.showErrorMessage(objection.reason);
+      return;
+    }
+    for (const each of objections) {
+      endpoint.log.warn(
+        vscode.l10n.t(
+          '{0}: "{1}" was not downloaded. {2}',
+          endpoint.logLabel,
+          each.name,
+          each.reason,
+        ),
+      );
+    }
+    void vscode.window.showErrorMessage(
+      vscode.l10n.t(
+        "None of the {0} selected items can be downloaded. See the Python on Viya log for why.",
+        String(objections.length),
+      ),
+    );
     return;
   }
+  const firstName = endpoint.nameOf(first);
+  const several = chosen.length > 1;
 
   const picked = await vscode.window.showOpenDialog({
-    title: vscode.l10n.t('Download "{0}"', itemName),
+    title: several
+      ? vscode.l10n.t("Download {0} items", String(chosen.length))
+      : vscode.l10n.t('Download "{0}"', firstName),
     openLabel: vscode.l10n.t("Download Here"),
     canSelectFiles: false,
     canSelectFolders: true,
@@ -812,34 +892,103 @@ export async function downloadItem<I, S, P>(
   const destination = picked?.[0];
   if (destination === undefined) return;
 
-  const target = vscode.Uri.joinPath(destination, itemName);
-  let present: boolean;
+  const progressTitle = several
+    ? vscode.l10n.t("Downloading {0} items", String(chosen.length))
+    : vscode.l10n.t('Downloading "{0}"', firstName);
+  // Set inside the progress callbacks, which the compiler does not follow.
+  let cancelled = false as boolean;
+  const planned = await withTransferProgress(
+    progressTitle,
+    async (_progress, signal) => {
+      const result = await endpoint.planDownload(chosen, signal);
+      if (aborted(signal)) cancelled = true;
+      return result;
+    },
+  );
+  if (cancelled) {
+    void vscode.window.showInformationMessage(
+      several
+        ? vscode.l10n.t(
+            "Download of {0} items cancelled.",
+            String(chosen.length),
+          )
+        : vscode.l10n.t('Download of "{0}" cancelled.', firstName),
+    );
+    return;
+  }
+  if (!planned.ok) {
+    endpoint.log.error(
+      vscode.l10n.t(
+        '{0}: download of "{1}" failed: {2}',
+        endpoint.logLabel,
+        several ? vscode.l10n.t("{0} items", String(chosen.length)) : firstName,
+        endpoint.describeProblem(planned.problem),
+      ),
+    );
+    const reason = endpoint.problemMessage(planned.problem);
+    void vscode.window.showErrorMessage(
+      several
+        ? vscode.l10n.t(
+            "Could not download {0} items. {1}",
+            String(chosen.length),
+            reason,
+          )
+        : vscode.l10n.t('Could not download "{0}". {1}', firstName, reason),
+    );
+    return;
+  }
+  const plan = planned.value;
+
+  // What the summary names: the one item written, or how many. Two chosen
+  // items where one holds the other write one.
+  const only =
+    plan.roots.length <= 1 ? (plan.roots[0] ?? firstName) : undefined;
+  const count = String(plan.roots.length);
+
+  const present: string[] = [];
   try {
-    present = await exists(target);
+    for (const root of plan.roots) {
+      if (await exists(vscode.Uri.joinPath(destination, root))) {
+        present.push(root);
+      }
+    }
   } catch (error) {
     endpoint.log.error(
       vscode.l10n.t(
         '{0}: download of "{1}" failed: {2}',
         endpoint.logLabel,
-        itemName,
+        only ?? firstName,
         String(error),
       ),
     );
     void vscode.window.showErrorMessage(
-      vscode.l10n.t(
-        'Could not download "{0}". The folder you chose could not be checked.',
-        itemName,
-      ),
+      only !== undefined
+        ? vscode.l10n.t(
+            'Could not download "{0}". The folder you chose could not be checked.',
+            only,
+          )
+        : vscode.l10n.t(
+            "Could not download {0} items. {1}",
+            count,
+            vscode.l10n.t("The folder you chose could not be checked."),
+          ),
     );
     return;
   }
-  if (present) {
+  const [firstPresent] = present;
+  if (firstPresent !== undefined) {
     const replace = vscode.l10n.t("Replace");
     const answer = await vscode.window.showWarningMessage(
-      vscode.l10n.t(
-        '"{0}" already exists in the folder you chose. Replace it?',
-        itemName,
-      ),
+      present.length === 1
+        ? vscode.l10n.t(
+            '"{0}" already exists in the folder you chose. Replace it?',
+            firstPresent,
+          )
+        : vscode.l10n.t(
+            '"{0}" and {1} more already exist in the folder you chose. Replace them?',
+            firstPresent,
+            String(present.length - 1),
+          ),
       {
         modal: true,
         detail: vscode.l10n.t(
@@ -856,7 +1005,8 @@ export async function downloadItem<I, S, P>(
   let total = 0;
   let skipped = 0;
   // Set inside the progress callback, which the compiler does not follow.
-  let cancelled = false as boolean;
+  let stopped = false as boolean;
+  let folderFailed = false as boolean;
   const fail = (name: string, message: string, technical: string): void => {
     failures.push({ name, message });
     endpoint.log.error(
@@ -869,181 +1019,244 @@ export async function downloadItem<I, S, P>(
     );
   };
 
-  await withTransferProgress(
-    vscode.l10n.t('Downloading "{0}"', itemName),
-    async (progress, signal) => {
-      const plan = await endpoint.planDownload(item, signal);
-      if (!plan.ok) {
+  await withTransferProgress(progressTitle, async (progress, signal) => {
+    let current: readonly string[] = [];
+    try {
+      for (const folder of plan.folders) {
         if (aborted(signal)) {
-          cancelled = true;
-        } else {
-          fail(
-            itemName,
-            endpoint.problemMessage(plan.problem),
-            endpoint.describeProblem(plan.problem),
-          );
-        }
-        return;
-      }
-
-      try {
-        for (const folder of plan.value.folders) {
-          if (aborted(signal)) {
-            cancelled = true;
-            return;
-          }
-          await vscode.workspace.fs.createDirectory(
-            vscode.Uri.joinPath(destination, ...folder),
-          );
-        }
-      } catch (error) {
-        fail(
-          itemName,
-          vscode.l10n.t("A folder could not be created on this computer."),
-          String(error),
-        );
-        return;
-      }
-
-      // Counted only once the folders exist, so a download that stops before
-      // then reports no file count and nothing left out.
-      for (const skip of plan.value.skipped) {
-        endpoint.log.warn(
-          vscode.l10n.t(
-            '{0}: "{1}" was not downloaded: {2}',
-            endpoint.logLabel,
-            skip.path.join("/"),
-            describeSkip(skip.reason),
-          ),
-        );
-      }
-      skipped = plan.value.skipped.length;
-      total = plan.value.files.length;
-
-      for (const [index, file] of plan.value.files.entries()) {
-        if (aborted(signal)) {
-          cancelled = true;
+          stopped = true;
           return;
         }
-        const name = file.path.join("/");
-        progress.report({
-          message: vscode.l10n.t(
-            "{0} ({1} of {2})",
-            name,
-            String(index + 1),
-            String(total),
-          ),
-          increment: 100 / total,
-        });
-
-        const result = await endpoint.readFile(file.source, signal);
-        if (!result.ok) {
-          if (aborted(signal)) {
-            cancelled = true;
-            return;
-          }
-          fail(
-            name,
-            endpoint.problemMessage(result.problem),
-            endpoint.describeProblem(result.problem),
-          );
-          continue;
-        }
-        try {
-          await vscode.workspace.fs.writeFile(
-            vscode.Uri.joinPath(destination, ...file.path),
-            result.value,
-          );
-          written += 1;
-        } catch (error) {
-          fail(
-            name,
-            vscode.l10n.t("It could not be written to this computer."),
-            String(error),
-          );
-        }
+        current = folder;
+        await vscode.workspace.fs.createDirectory(
+          vscode.Uri.joinPath(destination, ...folder),
+        );
       }
-    },
-  );
+    } catch (error) {
+      // Nothing is written once a folder fails. With one item that item is
+      // named; with several, the log names the folder that failed.
+      folderFailed = true;
+      fail(
+        only ?? current.join("/"),
+        vscode.l10n.t("A folder could not be created on this computer."),
+        String(error),
+      );
+      return;
+    }
 
-  if (cancelled) {
+    // Counted only once the folders exist, so a download that stops before
+    // then reports no file count and nothing left out.
+    for (const objection of objections) {
+      endpoint.log.warn(
+        vscode.l10n.t(
+          '{0}: "{1}" was not downloaded. {2}',
+          endpoint.logLabel,
+          objection.name,
+          objection.reason,
+        ),
+      );
+    }
+    for (const skip of plan.skipped) {
+      endpoint.log.warn(
+        vscode.l10n.t(
+          '{0}: "{1}" was not downloaded: {2}',
+          endpoint.logLabel,
+          skip.path.join("/"),
+          describeSkip(skip.reason),
+        ),
+      );
+    }
+    skipped = objections.length + plan.skipped.length;
+    total = plan.files.length;
+
+    for (const [index, file] of plan.files.entries()) {
+      if (aborted(signal)) {
+        stopped = true;
+        return;
+      }
+      const name = file.path.join("/");
+      progress.report({
+        message: vscode.l10n.t(
+          "{0} ({1} of {2})",
+          name,
+          String(index + 1),
+          String(total),
+        ),
+        increment: 100 / total,
+      });
+
+      const result = await endpoint.readFile(file.source, signal);
+      if (!result.ok) {
+        if (aborted(signal)) {
+          stopped = true;
+          return;
+        }
+        fail(
+          name,
+          endpoint.problemMessage(result.problem),
+          endpoint.describeProblem(result.problem),
+        );
+        continue;
+      }
+      try {
+        await vscode.workspace.fs.writeFile(
+          vscode.Uri.joinPath(destination, ...file.path),
+          result.value,
+        );
+        written += 1;
+      } catch (error) {
+        fail(
+          name,
+          vscode.l10n.t("It could not be written to this computer."),
+          String(error),
+        );
+      }
+    }
+  });
+
+  if (stopped) {
     let message: string;
-    // `cancelled` is set only before a file starts or when its own fetch was
+    // `stopped` is set only before a file starts or when its own fetch was
     // aborted, so with one file or none nothing was downloaded, and there is
     // no count worth giving.
     if (total <= 1) {
-      message = vscode.l10n.t('Download of "{0}" cancelled.', itemName);
+      message =
+        only !== undefined
+          ? vscode.l10n.t('Download of "{0}" cancelled.', only)
+          : vscode.l10n.t("Download of {0} items cancelled.", count);
     } else if (failures.length === 0) {
-      message = vscode.l10n.t(
-        'Download of "{0}" cancelled. {1} of {2} files were downloaded.',
-        itemName,
-        String(written),
-        String(total),
-      );
+      message =
+        only !== undefined
+          ? vscode.l10n.t(
+              'Download of "{0}" cancelled. {1} of {2} files were downloaded.',
+              only,
+              String(written),
+              String(total),
+            )
+          : vscode.l10n.t(
+              "Download of {0} items cancelled. {1} of {2} files were downloaded.",
+              count,
+              String(written),
+              String(total),
+            );
     } else {
-      message = vscode.l10n.t(
-        'Download of "{0}" cancelled. {1} of {2} files were downloaded, and {3} could not be. See the Python on Viya log for details.',
-        itemName,
-        String(written),
-        String(total),
-        String(failures.length),
-      );
+      message =
+        only !== undefined
+          ? vscode.l10n.t(
+              'Download of "{0}" cancelled. {1} of {2} files were downloaded, and {3} could not be. See the Python on Viya log for details.',
+              only,
+              String(written),
+              String(total),
+              String(failures.length),
+            )
+          : vscode.l10n.t(
+              "Download of {0} items cancelled. {1} of {2} files were downloaded, and {3} could not be. See the Python on Viya log for details.",
+              count,
+              String(written),
+              String(total),
+              String(failures.length),
+            );
     }
     void vscode.window.showInformationMessage(withLeftOut(message, skipped));
     return;
   }
 
-  const first = failures[0];
-  if (first !== undefined) {
+  const firstFailure = failures[0];
+  if (firstFailure !== undefined) {
     let message: string;
-    if (total <= 1) {
+    if (folderFailed && only === undefined) {
+      message = vscode.l10n.t(
+        "Could not download {0} items. {1}",
+        count,
+        firstFailure.message,
+      );
+    } else if (total <= 1) {
       message = vscode.l10n.t(
         'Could not download "{0}". {1}',
-        first.name,
-        first.message,
+        firstFailure.name,
+        firstFailure.message,
       );
     } else if (failures.length === 1) {
-      message = vscode.l10n.t(
-        'Downloaded {0} of {1} files from "{2}". Could not download "{3}". {4}',
-        String(written),
-        String(total),
-        itemName,
-        first.name,
-        first.message,
-      );
+      message =
+        only !== undefined
+          ? vscode.l10n.t(
+              'Downloaded {0} of {1} files from "{2}". Could not download "{3}". {4}',
+              String(written),
+              String(total),
+              only,
+              firstFailure.name,
+              firstFailure.message,
+            )
+          : vscode.l10n.t(
+              'Downloaded {0} of {1} files from {2} items. Could not download "{3}". {4}',
+              String(written),
+              String(total),
+              count,
+              firstFailure.name,
+              firstFailure.message,
+            );
     } else {
-      message = vscode.l10n.t(
-        'Downloaded {0} of {1} files from "{2}". The rest could not be downloaded. See the Python on Viya log for details.',
-        String(written),
-        String(total),
-        itemName,
-      );
+      message =
+        only !== undefined
+          ? vscode.l10n.t(
+              'Downloaded {0} of {1} files from "{2}". The rest could not be downloaded. See the Python on Viya log for details.',
+              String(written),
+              String(total),
+              only,
+            )
+          : vscode.l10n.t(
+              "Downloaded {0} of {1} files from {2} items. The rest could not be downloaded. See the Python on Viya log for details.",
+              String(written),
+              String(total),
+              count,
+            );
     }
     void vscode.window.showErrorMessage(withLeftOut(message, skipped));
     return;
   }
   // Nothing written and nothing skipped is a folder tree with no files in it:
   // its folders were still created, so it gets a summary like any other.
-  const summary =
-    written === 0 && skipped === 0
-      ? vscode.l10n.t(
-          'Downloaded "{0}". It has no files, so only its folders were created.',
-          itemName,
-        )
-      : written === 1
-        ? vscode.l10n.t('Downloaded 1 file from "{0}".', itemName)
+  let summary: string;
+  if (written === 0 && skipped === 0) {
+    summary =
+      only !== undefined
+        ? vscode.l10n.t(
+            'Downloaded "{0}". It has no files, so only its folders were created.',
+            only,
+          )
         : vscode.l10n.t(
+            "Downloaded {0} items. They have no files, so only their folders were created.",
+            count,
+          );
+  } else if (written === 1) {
+    summary =
+      only !== undefined
+        ? vscode.l10n.t('Downloaded 1 file from "{0}".', only)
+        : vscode.l10n.t("Downloaded 1 file from {0} items.", count);
+  } else {
+    summary =
+      only !== undefined
+        ? vscode.l10n.t(
             'Downloaded {0} files from "{1}".',
             String(written),
-            itemName,
+            only,
+          )
+        : vscode.l10n.t(
+            "Downloaded {0} files from {1} items.",
+            String(written),
+            count,
           );
+  }
   const reveal = vscode.l10n.t("Show in Folder");
   const choice = await vscode.window.showInformationMessage(
     withLeftOut(summary, skipped),
     reveal,
   );
   if (choice === reveal) {
-    await vscode.commands.executeCommand("revealFileInOS", target);
+    await vscode.commands.executeCommand(
+      "revealFileInOS",
+      vscode.Uri.joinPath(destination, plan.roots[0] ?? firstName),
+    );
   }
 }
 
@@ -1184,7 +1397,7 @@ function describeSkip(reason: SkipReason): string {
       );
     case "duplicate-name":
       return vscode.l10n.t(
-        "another item in the same folder already has that name",
+        "another item downloaded into the same folder has that name",
       );
     case "already-listed":
       return vscode.l10n.t(

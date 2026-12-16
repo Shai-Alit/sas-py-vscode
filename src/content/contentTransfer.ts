@@ -17,7 +17,10 @@
  * planned by `src/content/upload.ts`, unit-tested; a folder whose name is
  * already taken is merged into, not refused (ADR-0051), which upstream does
  * not do. 16c downloads a multi-selection ({@link downloadItems}), where 13a
- * downloaded one item: upstream's `downloadContentItems` does too.
+ * downloaded one item: upstream's `downloadContentItems` does too. 16d
+ * uploads what is dragged in from the OS: both views' drag-and-drop
+ * controllers read the drop with {@link droppedLocalItems} and send it
+ * through {@link uploadLocalItems}, as **Upload Folders...** does.
  *
  * A thin `vscode` shell. {@link uploadFiles} and {@link downloadItems} talk to
  * a view only through a {@link TransferEndpoint}: create a file with its
@@ -58,9 +61,12 @@ import {
 import { isContainer, type ContentItem } from "./types";
 import {
   findExistingFolder,
+  isOwnScheme,
+  outermostItems,
   pathKey,
   planTreeUpload,
   sameNameIgnoringCase,
+  uriListEntries,
   UPLOAD_CONFIRM_THRESHOLD,
   type LocalKind,
   type LocalTree,
@@ -157,12 +163,13 @@ export interface TransferEndpoint<I, S, P> {
   refresh(folder: I): void;
 }
 
-/** SAS Content's {@link TransferEndpoint}. */
+/** SAS Content's {@link TransferEndpoint}. Used by the commands and by the
+ * drag-and-drop controller (16d). */
 export function contentTransferEndpoint(
-  deps: ContentCommandDeps,
+  deps: Pick<ContentCommandDeps, "log" | "refresh">,
   adapter: ContentAdapter,
 ): TransferEndpoint<ContentItem, string, ContentProblem> {
-  // A folder's listing, kept for the one command this endpoint serves, so a
+  // A folder's listing, kept for the one command or drop this endpoint serves, so a
   // merge lists each folder that was already there once, however many
   // folders it uploads into it. Folders the upload creates are never listed
   // (`uploadLocalItems`).
@@ -447,9 +454,11 @@ export async function uploadFiles<I, S, P>(
 }
 
 /** A local item's name as it is spelled on disk. `Uri.path` is already
- * decoded (only `toString()` percent-encodes). */
+ * decoded (only `toString()` percent-encodes). A trailing `/`, which a
+ * dropped URI may carry, is not part of the name. */
 function localName(uri: vscode.Uri): string {
-  return uri.path.slice(uri.path.lastIndexOf("/") + 1);
+  const path = uri.path.replace(/\/+$/, "");
+  return path.slice(path.lastIndexOf("/") + 1);
 }
 
 /**
@@ -527,6 +536,80 @@ const localDisk: LocalTree<vscode.Uri> = {
       entry: vscode.Uri.joinPath(folder, name),
     })),
 };
+
+/** What VS Code puts on a drop from the OS file explorer or from its own
+ * Explorer view (`DataTransfer.get`'s documentation). */
+export const URI_LIST_MIME = "text/uri-list";
+
+/**
+ * The local files and folders a drop carries (16d), from its
+ * {@link URI_LIST_MIME} item. A line that is not a URI is logged and left
+ * out. So is a URI in one of this extension's own schemes (`isOwnScheme`):
+ * a SAS Content or SAS Server item, which an upload does not copy between
+ * the views. Such a drop was ignored before 16d, and still is. An item
+ * inside another dropped item, or dropped twice, is left out
+ * (`outermostItems`): it is uploaded once, in its folder.
+ *
+ * The URIs are not read here. {@link uploadLocalItems} reads them through
+ * `vscode.workspace.fs`, so in a remote window a drag from VS Code's
+ * Explorer is read on the remote machine, where those files live. Upstream
+ * reads a drop's `fsPath` with Node's `fs`, which cannot. A drag from the
+ * local OS file manager into a remote window is not handled: its `file:`
+ * paths name the local machine but would be read on the remote one (not
+ * tried; phase-16.md, 16d).
+ */
+export async function droppedLocalItems(
+  dropped: vscode.DataTransferItem,
+  log: vscode.LogOutputChannel,
+  logLabel: string,
+): Promise<vscode.Uri[]> {
+  let text: string;
+  try {
+    text = await dropped.asString();
+  } catch (error) {
+    log.warn(
+      vscode.l10n.t(
+        "{0}: the dropped items could not be read: {1}",
+        logLabel,
+        String(error),
+      ),
+    );
+    return [];
+  }
+  const uris: vscode.Uri[] = [];
+  for (const entry of uriListEntries(text)) {
+    let uri: vscode.Uri;
+    try {
+      // Strict, so a line with no scheme is refused rather than read as a
+      // `file:` path.
+      uri = vscode.Uri.parse(entry, true);
+    } catch {
+      log.warn(
+        vscode.l10n.t(
+          '{0}: a dropped item was left out: "{1}" is not a URI',
+          logLabel,
+          entry,
+        ),
+      );
+      continue;
+    }
+    if (isOwnScheme(uri.scheme)) {
+      log.debug(
+        vscode.l10n.t(
+          "{0}: handleDrop — {1} is an item from this extension's own views, not uploaded",
+          logLabel,
+          entry,
+        ),
+      );
+      continue;
+    }
+    uris.push(uri);
+  }
+  return outermostItems(
+    uris,
+    (uri) => `${uri.scheme}://${uri.authority}${uri.path}`,
+  );
+}
 
 /**
  * Picks one or more local folders and uploads each, with everything inside

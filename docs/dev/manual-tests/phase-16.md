@@ -171,3 +171,71 @@ from the server folder, and the local folders.
       server folder's `upload_demo`, create a folder `moved` (**New
       Folder...**). Select `readme.txt` and `data`, drag them onto `moved`.
       Both move into it.
+
+## 16d — Drag in from the OS
+
+See `docs/phases/phase-16.md`'s 16d entry. Every item drags from Windows
+**File Explorer** (Finder on macOS), with VS Code beside it, except 16.21,
+which drags from VS Code's own **Explorer** view. The fixtures are 16b's,
+in `docs/dev/manual-tests/fixtures/phase-16/16b/`.
+
+### Setup
+
+1. Build a `.vsix` from this branch, install it, **Reload Window**, and
+   connect.
+2. In **SAS Content**, create `p16_scratch` under **My Folder** if it is
+   not there, and a folder `p16d` inside it. In **SAS Server**, create a
+   folder `p16d` in **the server folder** (16b's setup step 4).
+3. Open this repository as VS Code's workspace, so 16.21 can drag from
+   its **Explorer** view.
+4. **View → Output → Python on Viya**, left open.
+
+**Clean up when done:** delete `p16_scratch` from SAS Content and `p16d`
+from the server folder, and run
+`node docs/dev/manual-tests/fixtures/phase-16/make-big.mjs --remove` if
+you made `big_upload`.
+
+### Items
+
+- [x] **16.18** **A folder into SAS Content.** Drag `upload_demo` from File
+      Explorer onto `p16_scratch/p16d`.
+  1. A notification shows progress, then: _Uploaded 3 files to "p16d"._
+  2. `p16d/upload_demo` holds `readme.txt` and `data`, and
+     `data/nested/deep` holds `b.py`.
+- [x] **16.19** **The same folder again merges.** Repeat 16.18.
+  1. _Uploaded 0 of 3 files to "p16d". The rest could not be uploaded. See
+     the Python on Viya log for details._
+  2. No second `upload_demo` appears. The log has three `SAS Content:
+     upload of "upload_demo/…" failed` lines, one per file already there.
+- [x] **16.20** **Files and folders mixed.** Open `upload_demo` in File
+      Explorer, select `readme.txt` and `data` (Ctrl-click), and drag both
+      onto `p16_scratch` in SAS Content.
+  1. _Uploaded 3 files to "p16_scratch"._
+  2. `p16_scratch` now holds `readme.txt` and `data` beside `p16d`.
+- [x] **16.21** **From VS Code's Explorer into the SAS Server.** In VS
+      Code's **Explorer** view, drag
+      `docs/dev/manual-tests/fixtures/phase-16/16b/upload_demo/readme.txt`
+      onto the server folder's `p16d`. _Uploaded 1 file to "p16d"._ It
+      appears under `p16d`.
+- [x] **16.22** **A folder into the SAS Server.** Drag `upload_demo` from
+      File Explorer onto the server folder's `p16d`. _Uploaded 3 files to
+      "p16d"._ `p16d/upload_demo/data/nested/deep` holds `b.py`.
+- [x] **16.23** **A drop where nothing can go.** Drag `readme.txt` from File
+      Explorer onto each of these. Each shows _Can't upload into "…". Drop
+      onto a folder you can add files to._, naming what it was dropped on,
+      and nothing is created:
+  1. the file `p16_scratch/readme.txt` in SAS Content;
+  2. **My Favorites**;
+  3. the file `p16d/readme.txt` in SAS Server.
+- [x] **16.24** **Drags inside the views still move.** In SAS Content, drag
+      `p16_scratch/data` onto `p16_scratch/p16d`: it moves there, and no
+      upload notification appears. In SAS Server, drag
+      `p16d/upload_demo/readme.txt` onto `p16d/upload_demo/data`: it moves.
+      Then drag `p16d/upload_demo` from
+      SAS Server onto `p16_scratch` in SAS Content: nothing happens, and no
+      message appears.
+- [x] **16.25** **A large drop asks first.** Run
+      `node docs/dev/manual-tests/fixtures/phase-16/make-big.mjs`, then drag
+      the `big_upload` folder it made onto the server folder's `p16d`. The
+      modal asks _Upload 501 files to "p16d"?_. Click **Cancel**: nothing
+      is created, and no message follows.

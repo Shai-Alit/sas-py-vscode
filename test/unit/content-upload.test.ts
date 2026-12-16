@@ -5,9 +5,12 @@ import assert from "node:assert/strict";
 
 import {
   findExistingFolder,
+  isOwnScheme,
+  outermostItems,
   pathKey,
   planTreeUpload,
   sameNameIgnoringCase,
+  uriListEntries,
   UPLOAD_CONFIRM_THRESHOLD,
   type LocalEntry,
   type LocalKind,
@@ -323,6 +326,67 @@ describe("content/upload", () => {
 
     it("asks above 500 files, Sean's 2026-12-16 call", () => {
       assert.equal(UPLOAD_CONFIRM_THRESHOLD, 500);
+    });
+  });
+
+  describe("a drop's uri-list (16d)", () => {
+    it("reads one URI per line, CRLF or LF, in order", () => {
+      assert.deepEqual(
+        uriListEntries("file:///c%3A/a\r\nfile:///c%3A/b\nfile:///c%3A/c"),
+        ["file:///c%3A/a", "file:///c%3A/b", "file:///c%3A/c"],
+      );
+    });
+
+    it("leaves out blank lines and comments, and trims each line", () => {
+      assert.deepEqual(
+        uriListEntries("# from the OS\r\n\r\n  file:///x  \r\n#file:///y\r\n"),
+        ["file:///x"],
+      );
+      assert.deepEqual(uriListEntries(""), []);
+    });
+
+    it("keeps only the outermost of the dropped items, once each, in order", () => {
+      const key = (s: string): string => s;
+      assert.deepEqual(
+        outermostItems(
+          [
+            "file:///c:/a/b.txt",
+            "file:///c:/a",
+            "file:///c:/ab",
+            "file:///c:/a/",
+            "file:///c:/z",
+            "file:///c:/z",
+          ],
+          key,
+        ),
+        ["file:///c:/a", "file:///c:/ab", "file:///c:/z"],
+      );
+    });
+
+    it("keeps items that only share a path on another machine or scheme", () => {
+      assert.deepEqual(
+        outermostItems(
+          ["file:///a", "vscode-remote://ssh/a/b", "file://host/a/b"],
+          (s) => s,
+        ),
+        ["file:///a", "vscode-remote://ssh/a/b", "file://host/a/b"],
+      );
+    });
+
+    it("knows this extension's own schemes, whatever their case", () => {
+      for (const scheme of [
+        "pythonOnViyaContent",
+        "pythonOnViyaContentFolder",
+        "pythonOnViyaContentReadOnly",
+        "pythonOnViyaServer",
+        "pythonOnViyaServerFolder",
+        "pythononviyaserver",
+      ]) {
+        assert.equal(isOwnScheme(scheme), true, scheme);
+      }
+      for (const scheme of ["file", "vscode-remote", "untitled", "python"]) {
+        assert.equal(isOwnScheme(scheme), false, scheme);
+      }
     });
   });
 });

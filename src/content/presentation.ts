@@ -132,6 +132,21 @@ export function nodePresentationOf(item: ContentItem): NodePresentation {
 }
 
 /**
+ * Whether **Upload Files...** and **Upload Folders...** are offered on
+ * `item`, and so whether a drop from the OS lands in it (16d): an ordinary
+ * folder outside the Recycle Bin, favourite or not, and My Folder. This
+ * mirrors those commands' `when` clause in `package.json`.
+ */
+export function acceptsUpload(item: ContentItem): boolean {
+  const { contextValue } = nodePresentationOf(item);
+  return (
+    contextValue === CONTEXT_FOLDER ||
+    contextValue === `${CONTEXT_FOLDER}${FAVORITE_SUFFIX}` ||
+    contextValue === CONTEXT_MY_FOLDER
+  );
+}
+
+/**
  * The `base` `contextValue` plus at most one state suffix. `.fav` and
  * `.recycled` never co-occur (a bin item's {@link favoriteActionFor} is always
  * `"none"`), and both apply only to {@link CONTEXT_FOLDER} / {@link CONTEXT_FILE}

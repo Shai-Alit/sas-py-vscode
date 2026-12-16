@@ -33,6 +33,11 @@ called out under **Changed** with a migration note.
   is saved into the folder you pick, with one question if any of it is
   already there. In the SAS Server view, several items can now be
   selected, which also lets you drag several onto a folder to move them.
+- **Drag files and folders in from your computer** to the SAS Content and
+  SAS Server views. Drop them from your file manager, or from VS Code's
+  Explorer, onto a folder: they are uploaded as **Upload Folders...**
+  uploads them, subfolders included, and nothing already there is
+  replaced. Dragging within a view still moves.
 
 ### Fixed
 

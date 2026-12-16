@@ -85,6 +85,12 @@ its new place.
   server cannot keep is left out: one longer than 255 bytes, or one ending
   in a space. Symbolic links inside a folder are not followed. Above 500
   files, you are asked before anything is sent.
+- **Drag in from your computer**: drag files and folders from your
+  computer's file manager, or from VS Code's **Explorer** view, onto a
+  folder you can add files to. They are uploaded as **Upload Folders...**
+  uploads them, and files and folders can be mixed. Dropped onto a file or
+  a read-only folder, nothing is uploaded and a message says so. Dragging
+  an item within this view still moves it.
 - **Download...**, on a file or folder: pick a folder on your computer to
   save it into. A folder comes with everything inside it. To download
   several at once, select them with Ctrl-click or Shift-click (Cmd-click on

@@ -12,6 +12,7 @@ import {
   CONTEXT_ROOT,
   FAVORITE_SUFFIX,
   RECYCLED_SUFFIX,
+  acceptsUpload,
   nodePresentationOf,
 } from "../../src/content/presentation";
 import { SAS_CONTENT_ROOT, type ContentItem } from "../../src/content/types";
@@ -249,5 +250,29 @@ describe("content/presentation nodePresentationOf", () => {
       // the two state suffixes never co-occur
       assert.ok(!folder.contextValue.includes(FAVORITE_SUFFIX));
     });
+  });
+});
+
+describe("content/presentation acceptsUpload (16d)", () => {
+  const folder = { type: "child", contentType: "folder" } as const;
+
+  it("takes an upload in a folder, favourite or not, and in My Folder", () => {
+    assert.equal(acceptsUpload(item(folder)), true);
+    assert.equal(
+      acceptsUpload(item({ ...folder, isInMyFavorites: true })),
+      true,
+    );
+    assert.equal(acceptsUpload(item({ type: "myFolder" })), true);
+  });
+
+  it("takes none in a file, the root, a delegate, the Recycle Bin or anything in it", () => {
+    assert.equal(
+      acceptsUpload(item({ type: "child", contentType: "file" })),
+      false,
+    );
+    assert.equal(acceptsUpload(SAS_CONTENT_ROOT), false);
+    assert.equal(acceptsUpload(item({ type: "favoritesFolder" })), false);
+    assert.equal(acceptsUpload(item({ type: "trashFolder" })), false);
+    assert.equal(acceptsUpload(item({ ...folder, inRecycleBin: true })), false);
   });
 });

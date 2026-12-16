@@ -141,8 +141,8 @@ does not add one is a way of living with the collision, not removing it.
 **A profile actively used both ways holds two live compute sessions at
 once.** Real cost: session start-up latency paid twice (each surface's first
 touch pays its own cold start), and double the server-side session footprint
-while both are warm. Each is still independently reaped after 15 idle
-minutes — ADR-0012's reaper, now doubled rather than shared rather than
+while both are warm. Each is still independently reaped after its idle
+timeout (15 minutes unless the user sets one, Phase 15) — ADR-0012's reaper, now doubled rather than shared rather than
 removed.
 
 **The dialect/generation probe (`ComputeSessionManager.hold`'s own cache) now

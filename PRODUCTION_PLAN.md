@@ -1105,6 +1105,14 @@ carries the 1.0.0 version bump.
 > with Phase 15. Still no 1.0, and releases stay in preview. See
 > `docs/phases/phase-16.md`.
 
+> **Amended 2026-12-16 (Sean's own call): Phase 15 is done.** 15b
+> shipped a user-set session idle timeout, per connection profile or for
+> all profiles, with the profile winning. The keep-alive (option B) is
+> not built: the server enforces the timeout asked for (Finding 15.5), so
+> B stays a fallback for a site that applies less. ADR-0012 is amended
+> (its 900 s reaper is now the default), not replaced. Phase 16 continues.
+> See `docs/phases/phase-15.md`.
+
 > **What 1.0 does not require.** The second execution backend does not
 > gate it. That work was all of Phase 13 when this paragraph was written
 > (renumbered from Phase 12 on 2026-09-22 — see the amendment above); since

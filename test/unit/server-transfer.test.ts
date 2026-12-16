@@ -10,6 +10,7 @@ import {
   type ServerResult,
 } from "../../src/server/adapter";
 import {
+  acceptsServerUpload,
   findServerFolder,
   MAX_SERVER_DOWNLOAD_DEPTH,
   MAX_SERVER_NAME_BYTES,
@@ -335,5 +336,16 @@ describe("planServerDownload", () => {
       assert.equal(sameServerName("a", "a"), true);
       assert.equal(sameServerName("a", "A"), false);
     });
+  });
+});
+
+describe("acceptsServerUpload (16d)", () => {
+  it("takes an upload in a folder the server does not mark read-only", () => {
+    assert.equal(acceptsServerUpload(item("/tmp", true)), true);
+    assert.equal(
+      acceptsServerUpload({ ...item("/", true), readOnly: true }),
+      false,
+    );
+    assert.equal(acceptsServerUpload(item("/tmp/x.py", false)), false);
   });
 });

@@ -947,3 +947,153 @@ describe("SAS Server drag and drop (13p-ii)", () => {
     assert.equal(h.refreshed, 1);
   });
 });
+
+describe("SAS Server drop from the OS (16d)", () => {
+  const MIME = "application/vnd.pythononviya.sasserver";
+  const URI_LIST = "text/uri-list";
+  let dir: string;
+
+  beforeEach(() => {
+    dir = fs.mkdtempSync(path.join(os.tmpdir(), "pyviya-server-drop-"));
+  });
+
+  afterEach(() => {
+    fs.rmSync(dir, { recursive: true, force: true });
+  });
+
+  /** An adapter with no folder already there, making each one asked for. */
+  function uploadAdapter(calls: Calls): ServerAdapter {
+    return fakeAdapter(calls, {
+      stat: (at: unknown) =>
+        Promise.resolve(
+          failure({
+            code: "path-not-found",
+            path: at as string,
+            error: { status: 404 },
+          }),
+        ),
+      createFolder: (parent: unknown, name: unknown) =>
+        Promise.resolve({
+          ok: true,
+          value: serverItem(
+            `${(parent as ServerItem).path}/${String(name)}`,
+            true,
+          ),
+        }),
+    });
+  }
+
+  async function drop(
+    holder: Harness,
+    target: ServerTreeItem,
+    transfer: vscode.DataTransfer,
+  ): Promise<void> {
+    await withStubs(holder, () =>
+      new SasServerDragAndDropController(holder.deps).handleDrop(
+        target,
+        transfer,
+      ),
+    );
+  }
+
+  function uriList(...lines: string[]): vscode.DataTransfer {
+    const transfer = new vscode.DataTransfer();
+    transfer.set(URI_LIST, new vscode.DataTransferItem(lines.join("\r\n")));
+    return transfer;
+  }
+
+  /** Each call as `[method, first path or folder, name]`. */
+  function trace(calls: Calls): unknown[][] {
+    return calls.map((call) => {
+      const [first, second] = call.args;
+      return [
+        call.method,
+        typeof first === "string" ? first : (first as ServerItem).path,
+        typeof second === "string" ? second : undefined,
+      ];
+    });
+  }
+
+  /** `proj/a.txt` and a loose `loose.txt` under the test's directory. */
+  function localItems(): { proj: vscode.Uri; loose: vscode.Uri } {
+    const proj = path.join(dir, "proj");
+    fs.mkdirSync(proj);
+    fs.writeFileSync(path.join(proj, "a.txt"), "A");
+    const loose = path.join(dir, "loose.txt");
+    fs.writeFileSync(loose, "L");
+    return { proj: vscode.Uri.file(proj), loose: vscode.Uri.file(loose) };
+  }
+
+  it("declares text/uri-list beside its own MIME, and drags only its own", () => {
+    const controller = new SasServerDragAndDropController(harness().deps);
+    assert.deepEqual(controller.dropMimeTypes, [MIME, URI_LIST]);
+    assert.deepEqual(controller.dragMimeTypes, [MIME]);
+  });
+
+  it("uploads a dropped folder and file into the folder, then refreshes", async () => {
+    const holder = harness(uploadAdapter);
+    const { proj, loose } = localItems();
+
+    await drop(holder, node(tmp), uriList(proj.toString(), loose.toString()));
+
+    assert.deepEqual(trace(holder.calls), [
+      ["stat", "/tmp/proj", undefined],
+      ["createFolder", "/tmp", "proj"],
+      ["createFile", "/tmp/proj", "a.txt"],
+      ["createFile", "/tmp", "loose.txt"],
+    ]);
+    assert.deepEqual(holder.info, ['Uploaded 2 files to "tmp".']);
+    assert.deepEqual(holder.errorToasts, []);
+    assert.equal(holder.refreshed, 1);
+  });
+
+  it("moves, and uploads nothing, when the drag carries the view's own items too", async () => {
+    const holder = harness(uploadAdapter);
+    const { loose } = localItems();
+    const transfer = uriList(loose.toString());
+    transfer.set(MIME, new vscode.DataTransferItem([node(file)]));
+    const target = node(serverItem("/srv", true));
+
+    await drop(holder, target, transfer);
+
+    assert.deepEqual(
+      holder.calls.map((call) => call.method),
+      ["move"],
+    );
+  });
+
+  it("refuses a drop on a file or a read-only folder, says so, and calls nothing", async () => {
+    const holder = harness(uploadAdapter);
+    const { loose } = localItems();
+    const readOnlyRoot: ServerTreeItem = {
+      ...node({ ...serverItem("/", true), readOnly: true }),
+      rootLabel: "Root",
+    };
+
+    await drop(holder, node(file), uriList(loose.toString()));
+    await drop(holder, readOnlyRoot, uriList(loose.toString()));
+
+    assert.deepEqual(holder.errorToasts, [
+      'Can\'t upload into "x.py". Drop onto a folder you can add files to.',
+      'Can\'t upload into "Root". Drop onto a folder you can add files to.',
+    ]);
+    assert.deepEqual(holder.calls, []);
+  });
+
+  it("ignores this extension's own items arriving only as URIs", async () => {
+    const holder = harness(uploadAdapter);
+
+    await drop(
+      holder,
+      node(tmp),
+      uriList(
+        "pythonOnViyaServerFolder:/profile-1/tmp/data",
+        "pythonOnViyaContent:/a.example.com/files/files/f1",
+      ),
+    );
+
+    assert.deepEqual(holder.calls, []);
+    assert.deepEqual(holder.errorToasts, []);
+    assert.deepEqual(holder.info, []);
+  });
+});

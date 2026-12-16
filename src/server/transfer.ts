@@ -125,6 +125,14 @@ export async function findServerFolder(
     : found;
 }
 
+/** Whether **Upload Files...** and **Upload Folders...** are offered on
+ * `item`, and so whether a drop from the OS lands in it (16d): a folder the
+ * server does not mark read-only (Finding 13.34). This mirrors those
+ * commands' `when` clause in `package.json`. */
+export function acceptsServerUpload(item: ServerItem): boolean {
+  return item.isDirectory && !item.readOnly;
+}
+
 /** Whether the SAS server treats two names as one: only when they are
  * identical (Finding 16.1). */
 export function sameServerName(a: string, b: string): boolean {

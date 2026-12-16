@@ -22,20 +22,35 @@
  * Cancel comes from the progress notification only. The `token` VS Code
  * passes to `handleDrop` can arrive without its `onCancellationRequested`
  * method (Finding 6.16), so it is not subscribed to.
+ *
+ * The drop also accepts `text/uri-list`: files and folders dragged from the
+ * OS file explorer or VS Code's Explorer view are uploaded into the target
+ * through **Upload Folders...**'s engine (16d), into the folders **Upload
+ * Files...** is offered on (`acceptsServerUpload`). A drag of this view's
+ * own items can carry `text/uri-list` too, so the private MIME is read first,
+ * and this extension's own items arriving only as URIs are left out, as the
+ * SAS Content controller does.
  */
 
 import * as vscode from "vscode";
 
+import {
+  droppedLocalItems,
+  uploadLocalItems,
+  URI_LIST_MIME,
+} from "../content/contentTransfer";
 import { type ServerAdapter } from "./adapter";
 import { localiseServerProblem } from "./messages";
 import { serverMoveObjection } from "./move";
 import { isWithinServerPath } from "./path";
 import { describeServerProblem, type ServerProblem } from "./problems";
+import { serverTransferEndpoint } from "./serverCommands";
 import {
   isServerTreeItem,
   type ServerTreeItem,
   type ServerTreeNode,
 } from "./serverTree";
+import { acceptsServerUpload } from "./transfer";
 
 const SERVER_MIME = "application/vnd.pythononviya.sasserver";
 
@@ -50,7 +65,7 @@ export interface ServerDragAndDropDeps {
 
 export class SasServerDragAndDropController implements vscode.TreeDragAndDropController<ServerTreeNode> {
   readonly dragMimeTypes = [SERVER_MIME];
-  readonly dropMimeTypes = [SERVER_MIME];
+  readonly dropMimeTypes = [SERVER_MIME, URI_LIST_MIME];
 
   constructor(private readonly deps: ServerDragAndDropDeps) {}
 
@@ -98,6 +113,13 @@ export class SasServerDragAndDropController implements vscode.TreeDragAndDropCon
     // throwing into VS Code's drag-and-drop host.
     const payload: unknown = dataTransfer.get(SERVER_MIME)?.value;
     if (!Array.isArray(payload) || payload.length === 0) {
+      // Not a drag from this view: files and folders from outside it, to
+      // upload (16d).
+      const dropped = dataTransfer.get(URI_LIST_MIME);
+      if (dropped !== undefined) {
+        await this.uploadDropped(adapter, target, dropped);
+        return;
+      }
       this.deps.log.debug(
         vscode.l10n.t(
           "SAS Server: handleDrop — no {0} payload on the data transfer, ignored",
@@ -196,6 +218,48 @@ export class SasServerDragAndDropController implements vscode.TreeDragAndDropCon
       this.deps.forgetProfile(adapter.profileId);
     }
     void vscode.window.showErrorMessage(localiseServerProblem(problem));
+  }
+
+  /**
+   * Upload the local files and folders a drop from outside the view carries
+   * into `target` (16d), as **Upload Folders...** would, behind that
+   * upload's own cancellable progress notification.
+   */
+  private async uploadDropped(
+    adapter: ServerAdapter,
+    target: ServerTreeItem,
+    dropped: vscode.DataTransferItem,
+  ): Promise<void> {
+    const roots = await droppedLocalItems(dropped, this.deps.log, "SAS Server");
+    if (roots.length === 0) {
+      this.deps.log.debug(
+        vscode.l10n.t(
+          "SAS Server: handleDrop — nothing to upload on the {0} data transfer, ignored",
+          URI_LIST_MIME,
+        ),
+      );
+      return;
+    }
+    if (!acceptsServerUpload(target.item)) {
+      this.deps.log.debug(
+        vscode.l10n.t(
+          'SAS Server: handleDrop — "{0}" takes no upload, refused',
+          target.item.path,
+        ),
+      );
+      void vscode.window.showErrorMessage(
+        vscode.l10n.t(
+          'Can\'t upload into "{0}". Drop onto a folder you can add files to.',
+          target.rootLabel ?? target.item.name,
+        ),
+      );
+      return;
+    }
+    await uploadLocalItems(
+      serverTransferEndpoint(this.deps, adapter),
+      target.item,
+      roots,
+    );
   }
 }
 

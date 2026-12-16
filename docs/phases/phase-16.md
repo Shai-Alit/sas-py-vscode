@@ -195,7 +195,7 @@ consequences for 16b under "What the probes settled". Finding 13.26 in
 - [x] 16a — probes P1–P3 (Findings 16.1–16.4)
 - [x] 16b — Upload Folders... in both views (merged 2026-12-16, PR #278, squash `76d1e4c`)
 - [x] 16c — multi-select download in both views (merged 2026-12-16, PR #284, squash `0bdc735`)
-- [ ] 16d — drag in from the OS
+- [x] 16d — drag in from the OS (reviewed, verified and manually tested 2026-12-16; PR next)
 
 ### 16b — Upload Folders..., 2026-12-16
 
@@ -376,6 +376,97 @@ single-item API its unit tests use.
 
 **Manual items 16.11–16.17 passed, 2026-12-16,** on a `.vsix` from the
 final code.
+
+### 16d — Drag in from the OS, 2026-12-16
+
+**What it does.** Both views' drag-and-drop controllers accept
+`text/uri-list`, which VS Code fills for a drag from the OS file explorer
+or from its own Explorer view. The dropped files and folders, mixed, are
+uploaded into the target through 16b's `uploadLocalItems`: the same plan,
+the same merge (ADR-0051), the same question above 500 files, the same
+progress, Cancel and summary as **Upload Folders...**. They are read
+through `vscode.workspace.fs`, so a remote workspace's files are read
+where they live.
+
+**Decisions taken in this slice (Claude's, for Sean to confirm in review).**
+
+- **A drag within a view is always a move.** VS Code can add
+  `text/uri-list` to a drag of a tree's own items, since they have a
+  `resourceUri` (not observed; manual item 16.24 checks the outcome), so
+  each controller reads its private MIME first and only falls back to the
+  URI list without one.
+- **A drop lands only where Upload Files... is offered:** a SAS Content
+  folder outside the Recycle Bin, or My Folder (`acceptsUpload`); a SAS
+  Server folder not marked read-only (`acceptsServerUpload`). A drop on a
+  file, My Favorites, the Recycle Bin or a read-only folder uploads nothing
+  and says so. It is not redirected to the file's folder, as VS Code's own
+  Explorer would: neither view's item knows its parent item.
+- **This extension's own items are not uploaded.** A URI whose scheme
+  starts with `pythonOnViya` (ADR-0040) is left out with a `debug` log line
+  and no message. A drag between the two views, or of an editor open on a
+  SAS file, did nothing before 16d and still does nothing. Reading those
+  URIs would have made a copy between the views, which is not in scope.
+
+**The code.**
+
+- `src/content/upload.ts`: `uriListEntries` (one URI per line, comments
+  left out), `isOwnScheme`, and `outermostItems`, which leaves out an item
+  dropped inside another dropped folder, or dropped twice.
+- `src/content/presentation.ts`: `acceptsUpload`.
+  `src/server/transfer.ts`: `acceptsServerUpload`.
+- `src/content/contentTransfer.ts`: `URI_LIST_MIME` and
+  `droppedLocalItems`, which reads the drop into URIs.
+  `contentTransferEndpoint` now takes only the `log` and `refresh` it uses,
+  so the drag-and-drop controller can build one. `localName` ignores a
+  trailing `/`.
+- `src/content/contentDragAndDrop.ts`, `src/server/serverDragAndDrop.ts`:
+  `dropMimeTypes` gains `text/uri-list`, and `handleDrop` uploads when the
+  private MIME is missing.
+
+**Tests.** `test/unit/content-upload.test.ts`,
+`test/unit/content-presentation.test.ts` and
+`test/unit/server-transfer.test.ts` cover the helpers.
+`test/integration/content/dragAndDrop.test.ts` and
+`test/integration/server/commands.test.ts` drop on both controllers with a
+real temporary directory: a folder and a file mixed, My Folder and a
+favourite folder, a drag carrying both MIMEs (moves only), every refused
+target, own-scheme URIs on a folder and on a file, a comment and a line
+that is not a URI, a list that cannot be read, a file dropped with its
+folder and a file dropped twice, and a folder URI with a trailing `/`.
+Manual items 16.18–16.25 (`docs/dev/manual-tests/phase-16.md`).
+
+**Not probed.** Nothing reaches the wire differently: the same lookups,
+creates and sends as **Upload Folders...** (Findings 16.1–16.6).
+
+**Not covered by a manual item.** A drop in a remote workspace (SSH, WSL,
+dev container). The read goes through `vscode.workspace.fs`, as **Upload
+Folders...** does, but no remote setup was available to try it. A drag
+from VS Code's Explorer there should be read on the remote machine, where
+the extension runs. A drag from the *local* OS file manager into a remote
+window is a known gap: its `file:` paths name the local machine but would
+be read on the remote one, so the drop most likely reports everything as
+left out, and would upload the remote's file if the same path existed
+there. Upstream has the same gap. Not tried.
+
+**Adversarial review (fresh subagent, 2026-12-16).** No blocking defects;
+four findings, each checked by hand, all real and fixed. A folder dropped
+together with a file inside it (possible from VS Code's Explorer) uploaded
+the file twice, once in its folder and once beside it (now
+`outermostItems`, as the server move's `outermost` filter does). The
+remote-workspace claim in `droppedLocalItems`' comment said more than holds
+for a drag from the local OS (now stated as the gap above). A URI ending
+in `/` gave its folder an empty name (`localName`). The claim that VS Code
+adds `text/uri-list` to a tree's own drags was stated as observed (now
+"can add"; manual item 16.24 checks the outcome).
+
+**Verify, 2026-12-16, on the final code (after the review fixes):**
+`npm run verify` green: 2,551 unit passing, coverage
+97.02/96.48/96.53/97.02, `src/content/upload.ts` at 100% lines (one
+branch, line 243, uncovered), `transfer.ts` (content and server) and
+`presentation.ts` at 100%. `npm run test:integration` green: 823 passing.
+
+**Manual items 16.18–16.25 passed, 2026-12-16,** on a `.vsix` from the
+final code. 16.24 confirms a drag within a view moves and never uploads.
 
 ---
 

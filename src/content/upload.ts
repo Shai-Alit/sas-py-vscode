@@ -31,6 +31,10 @@
  * A name already taken in the target is not decided here: the shell merges
  * into an existing folder of that name (ADR-0051), and a file whose name is
  * taken is refused by the server, as **Upload Files...** has it.
+ *
+ * A drop from the OS (16d) goes through the same planner. What the drop
+ * carries is read by {@link uriListEntries}, and {@link isOwnScheme} keeps
+ * this extension's own items out of it.
  */
 
 /** What a local entry is. A symbolic link is reported as `link` whatever it
@@ -207,4 +211,49 @@ export function sameNameIgnoringCase(a: string, b: string): boolean {
 /** The key a path of names is kept under while an upload runs. */
 export function pathKey(path: readonly string[]): string {
   return path.join("\u0000");
+}
+
+/**
+ * The URIs a `text/uri-list` holds (16d), one per line, in order. VS Code
+ * separates them with CRLF (`DataTransfer.get`'s documentation); a bare LF
+ * is read too. Blank lines and `#` comment lines are left out (RFC 2483,
+ * section 5). Nothing is parsed here.
+ */
+export function uriListEntries(text: string): string[] {
+  return text
+    .split(/\r?\n/)
+    .map((line) => line.trim())
+    .filter((line) => line !== "" && !line.startsWith("#"));
+}
+
+/**
+ * `items` in order, less any that lies inside another or repeats an earlier
+ * one (16d), by `keyOf` (a location such as `scheme://authority/path`; a
+ * trailing `/` is ignored). VS Code's Explorer lets a folder and something
+ * inside it be dragged together: uploading both would send the inner item
+ * twice, once in its folder and once beside it. Keys are compared exactly,
+ * case included, as the drag source spells them.
+ */
+export function outermostItems<T>(
+  items: readonly T[],
+  keyOf: (item: T) => string,
+): T[] {
+  const keys = items.map((item) => keyOf(item).replace(/\/+$/, ""));
+  return items.filter((_item, index) => {
+    const key = keys[index] ?? "";
+    return !keys.some((other, at) =>
+      other === key ? at < index : key.startsWith(`${other}/`),
+    );
+  });
+}
+
+/**
+ * Whether `scheme` is one of this extension's own. Every one starts with
+ * `pythonOnViya` (ADR-0040), and a scheme is compared ignoring case
+ * (RFC 3986, section 3.1). A drop carries one when a SAS Content or SAS
+ * Server item, or an editor open on one, is dragged. Reading it would copy
+ * between the views, which an upload does not do (16d).
+ */
+export function isOwnScheme(scheme: string): boolean {
+  return scheme.toLowerCase().startsWith("pythononviya");
 }

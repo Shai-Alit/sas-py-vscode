@@ -17,13 +17,22 @@
  * to favourites through the same adapter mutation as **Add to My Favorites**
  * (12q, upstream parity). A drop on the Recycle Bin still does nothing.
  *
- * ## One private MIME, within this tree only
+ * ## A move within this tree, or an upload from outside it (16d)
  *
- * `dragMimeTypes` / `dropMimeTypes` are a single custom type, so a drag only
- * means something when it starts and ends inside this view. Upstream's
- * controller also accepts `text/uri-list` to import files from disk; that is
- * the Phase 11 upload deferral here, so this controller ignores every MIME but
- * its own.
+ * A drag starting here carries one private MIME, so a move only happens
+ * when the drag starts and ends inside this view. The drop also accepts
+ * `text/uri-list`, which VS Code fills for a drag from the OS file explorer
+ * or from its own Explorer view, as upstream's controller does. Those files
+ * and folders are uploaded into the target through **Upload Folders...**'s
+ * engine (`uploadLocalItems`, 16b), into the folders **Upload Files...** is
+ * offered on (`acceptsUpload`). VS Code can add `text/uri-list` to a drag
+ * of this tree's own items too, since every item has a `resourceUri` (not
+ * observed here; ADR-0031 records how a `resourceUri` assumption about
+ * drag-and-drop once proved wrong), so the private MIME is read first: a
+ * drag within the tree is a move whichever way that falls. Items
+ * from this extension's views arriving only as URIs are left out
+ * (`droppedLocalItems`), so a drag from the SAS Server view does nothing
+ * here, as before.
  *
  * ## Refresh is a full reload
  *
@@ -67,8 +76,14 @@ import * as vscode from "vscode";
 import { type ContentAdapter } from "./adapter";
 import { type ContentResult } from "./client";
 import { moveObjection } from "./contentMove";
+import {
+  contentTransferEndpoint,
+  droppedLocalItems,
+  uploadLocalItems,
+  URI_LIST_MIME,
+} from "./contentTransfer";
 import { localiseContentProblem } from "./messages";
-import { nodePresentationOf } from "./presentation";
+import { acceptsUpload, nodePresentationOf } from "./presentation";
 import { describeContentProblem } from "./problems";
 import { type ContentTreeNode } from "./contentTree";
 import { isFavoritesDelegate, resourceHrefOf, type ContentItem } from "./types";
@@ -109,7 +124,7 @@ export interface ContentDragAndDropDeps {
 
 export class SasContentDragAndDropController implements vscode.TreeDragAndDropController<ContentTreeNode> {
   readonly dragMimeTypes = [CONTENT_MIME];
-  readonly dropMimeTypes = [CONTENT_MIME];
+  readonly dropMimeTypes = [CONTENT_MIME, URI_LIST_MIME];
 
   /** Set once `handleDrop` has logged that `token.onCancellationRequested`
    * is missing (finding 6.16), so a session with many broken drops logs it
@@ -172,6 +187,13 @@ export class SasContentDragAndDropController implements vscode.TreeDragAndDropCo
     // are not re-validated per item.
     const payload: unknown = dataTransfer.get(CONTENT_MIME)?.value;
     if (!Array.isArray(payload) || payload.length === 0) {
+      // Not a drag from this tree: files and folders from outside it, to
+      // upload (16d).
+      const dropped = dataTransfer.get(URI_LIST_MIME);
+      if (dropped !== undefined) {
+        await this.uploadDropped(adapter, target, dropped);
+        return;
+      }
       this.deps.log.debug(
         vscode.l10n.t(
           "SAS Content: handleDrop — no {0} payload on the data transfer, ignored",
@@ -241,6 +263,53 @@ export class SasContentDragAndDropController implements vscode.TreeDragAndDropCo
     if (problems.length > 0) {
       void vscode.window.showErrorMessage(problems[0] ?? "");
     }
+  }
+
+  /**
+   * Upload the local files and folders a drop from outside the tree carries
+   * into `target` (16d), as **Upload Folders...** would. The upload has its
+   * own cancellable progress notification, so the tree view's `token`
+   * (Finding 6.16) is not used.
+   */
+  private async uploadDropped(
+    adapter: ContentAdapter,
+    target: ContentItem,
+    dropped: vscode.DataTransferItem,
+  ): Promise<void> {
+    const roots = await droppedLocalItems(
+      dropped,
+      this.deps.log,
+      "SAS Content",
+    );
+    if (roots.length === 0) {
+      this.deps.log.debug(
+        vscode.l10n.t(
+          "SAS Content: handleDrop — nothing to upload on the {0} data transfer, ignored",
+          URI_LIST_MIME,
+        ),
+      );
+      return;
+    }
+    if (!acceptsUpload(target)) {
+      this.deps.log.debug(
+        vscode.l10n.t(
+          'SAS Content: handleDrop — "{0}" takes no upload, refused',
+          target.name,
+        ),
+      );
+      void vscode.window.showErrorMessage(
+        vscode.l10n.t(
+          'Can\'t upload into "{0}". Drop onto a folder you can add files to.',
+          target.name,
+        ),
+      );
+      return;
+    }
+    await uploadLocalItems(
+      contentTransferEndpoint(this.deps, adapter),
+      target,
+      roots,
+    );
   }
 
   /**

@@ -103,6 +103,13 @@ Right-click an item in the tree for its actions:
   upload again after it was cancelled or interrupted fills in only what is
   missing. Symbolic links inside a folder are not followed. Above 500
   files, you are asked before anything is sent.
+- **Drag in from your computer** — drag files and folders from your
+  computer's file manager, or from VS Code's **Explorer** view, onto one of
+  the same folders. They are uploaded as **Upload Folders...** uploads
+  them: files and folders can be mixed, a folder already there is added
+  to, and nothing already there is replaced. Dropped onto a file, **My
+  Favorites** or the **Recycle Bin**, nothing is uploaded and a message
+  says so. Dragging an item within this view still moves it.
 - **Download...** — on any file or folder outside the **Recycle Bin**, and on
   **My Folder**; restore a recycled item first to download it. Pick a folder
   on your computer; the item is saved into it under its own name, and a

@@ -1113,6 +1113,14 @@ carries the 1.0.0 version bump.
 > (its 900 s reaper is now the default), not replaced. Phase 16 continues.
 > See `docs/phases/phase-15.md`.
 
+> **Amended 2026-12-16 (Sean's own call): Phase 16 is done.** 16b
+> shipped **Upload Folders...**, 16c multi-select **Download...** and 16d
+> drag-in from the OS, in the SAS Content and SAS Server views. A folder
+> already there merges and a file already there is never replaced
+> (ADR-0051, amended for drag-in). Nothing is planned after Phase 16: a
+> new phase starts only if Sean adds features. Still no 1.0, and releases
+> stay in preview. See `docs/phases/phase-16.md`.
+
 > **What 1.0 does not require.** The second execution backend does not
 > gate it. That work was all of Phase 13 when this paragraph was written
 > (renumbered from Phase 12 on 2026-09-22 — see the amendment above); since

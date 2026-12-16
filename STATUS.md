@@ -300,8 +300,13 @@ the
 from release PR [#288](https://github.com/Shai-Alit/sas-py-vscode/pull/288)
 (squash `b835b8f`). It carries the session idle timeout (Phase 15),
 **Upload Folders...**, multi-select **Download...** and drag-in from the
-OS (Phase 16), and the connection-profile save fix. The post-publish
-manual pass (D7) is Sean's to run. Nothing is planned next.
+OS (Phase 16), and the connection-profile save fix. The VS Marketplace
+finished its extension validation the same day, with no issues found, and
+0.1.10 is available there. `main` is bumped to `0.1.11-dev` with a fresh
+`[Unreleased]` section (D8,
+[PR #289](https://github.com/Shai-Alit/sas-py-vscode/pull/289), squash
+`809520f`). The post-publish manual pass (D7) is Sean's to run. Nothing is
+planned next.
 
 ## Phase 5→6 housekeeping — done 2026-09-09
 
@@ -731,6 +736,9 @@ planned; the next step is the `v0.1.10` release. The outcomes:
   delete, `PUT` and rename with an empty `If-Match`, and Finding 16.6's
   `204` for a free name. Each needs a write on Viya, and no code depends
   on any of them, so they stay recorded open questions.
+- **Merged** 2026-12-16 as
+  [PR #287](https://github.com/Shai-Alit/sas-py-vscode/pull/287), squash
+  `30531ab`.
 
 ## Open items carried forward
 

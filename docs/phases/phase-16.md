@@ -194,7 +194,7 @@ consequences for 16b under "What the probes settled". Finding 13.26 in
 - [x] 16a — scope
 - [x] 16a — probes P1–P3 (Findings 16.1–16.4)
 - [x] 16b — Upload Folders... in both views (merged 2026-12-16, PR #278, squash `76d1e4c`)
-- [x] 16c — multi-select download in both views
+- [x] 16c — multi-select download in both views (merged 2026-12-16, PR #284, squash `0bdc735`)
 - [ ] 16d — drag in from the OS
 
 ### 16b — Upload Folders..., 2026-12-16

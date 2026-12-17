@@ -154,6 +154,11 @@ the run ends. The other way round, a run started in the second or two while
 a variable is opening is refused with the usual message that a run is
 already in progress; run it again a moment later.
 
+Two openings at once on the same session meet the same refusal. A second
+viewer asking for rows, or a second double-click while a page is still
+loading, says a run is in progress though none is. Wait a moment and try
+again.
+
 If a run ends without the list being read (it was cancelled, it failed
 before it finished, or reading the list failed), the view keeps the earlier
 list and says it is from an earlier run, or says the list could not be read

@@ -1121,6 +1121,26 @@ carries the 1.0.0 version bump.
 > new phase starts only if Sean adds features. Still no 1.0, and releases
 > stay in preview. See `docs/phases/phase-16.md`.
 
+> **Amended 2026-12-17 (Sean's own call): 1.0 ships after all.** The
+> 2026-10-02 reason does not hold on the timescale that matters. SAS's own
+> extension may take over some of these features, but that will take
+> years. Until then this extension is the main Python development extension
+> for Viya, and the place where improvements the SAS extension might later
+> adopt are tried first. So `v1.0.0` follows `v0.1.10` with no functional
+> change, `"preview": true` comes out of `package.json` in the same release,
+> and later releases follow semantic versioning for commands, settings and
+> saved connection profiles. Checked against the criteria above the same
+> day: every Phase 11 gap is closed; Phases 12 and 13 are complete; issue
+> tracking is open with templates; the Open VSX namespace is granted. Each
+> gap found since has its call: Phase 13's four are known limitations
+> (`docs/phases/phase-13.md`), Phase 14's three loose ends are reclassified
+> as known limitations (`STATUS.md`; `docs/variables.md` documents the one
+> users meet that it did not already), and Phase 16's untried cases are
+> recorded in `docs/phases/phase-16.md`. Two manual rows were unrun at
+> the audit: 7.39 and 8.25. Both are settled before the release is cut
+> (`STATUS.md`). The audit's rerun of 7.39 found a defect, fixed before
+> 1.0 (Finding 16.7, PR #292).
+
 > **What 1.0 does not require.** The second execution backend does not
 > gate it. That work was all of Phase 13 when this paragraph was written
 > (renumbered from Phase 12 on 2026-09-22 — see the amendment above); since

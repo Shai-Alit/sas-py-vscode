@@ -351,11 +351,21 @@ below, and `phase-7.md`'s 7d Runbook entry for the root cause.
   **Expect:** the run succeeds with no error, and `PROBE_OUT` now appears
   under **WORK** in the tree.
 - [ ] **7.39** **The `PROC SQL` pass-through example runs** — Run File on
-  `docs/data-access.md`'s own pass-through example (substitute a real
-  site-registered library/table you can read for `external_db.orders`, or
-  use `sashelp.class` with any `where` clause on a real column).
-  **Expect:** no error, and `SAS.sd2df` on the created `work.` view returns
-  only the filtered rows.
+  the example in `docs/data-access.md`'s "Trying it without a database"
+  section. It needs no database server and no credentials, only SAS/ACCESS
+  Interface to DuckDB (licensed on verde). With a site library you can read
+  behind another SAS/ACCESS engine, the example above that section works
+  too, with `mydb.orders` replaced by your table.
+  **Expect:** no error; the log shows the filter sent to DuckDB as
+  `DATE '2026-01-01'`; `sd2df returned 251 rows; SAS counts 251`, and the
+  `assert` passes.
+  **(2026-12-17)** Until this date the docs example used `external_db` (not
+  a valid libref, which is at most eight characters) and compared the date
+  with a string, which fails when the view is read; both fixed in the
+  1.0 decision-record PR (#294), on `main` ahead of the release. The example ran under `PROC PYTHON` on verde through
+  the SAS Viya MCP server the same day: 251 of 500 rows, filter pushed to
+  DuckDB. `SAS.sd2df` writes its read's log to a separate file
+  (`proc printto`), so the trace is taken from a count in SAS instead.
 - [x] **7.40** **Dragging a table into a `.py` editor asks how** — drag
   **SASHELP.CLASS** from the SAS Libraries tree and drop it into the open
   `.py` file.

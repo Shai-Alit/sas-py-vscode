@@ -350,10 +350,12 @@ below, and `phase-7.md`'s 7d Runbook entry for the root cause.
   Libraries tree (refresh) and expand **WORK**.
   **Expect:** the run succeeds with no error, and `PROBE_OUT` now appears
   under **WORK** in the tree.
-- [ ] **7.39** **The `PROC SQL` pass-through example runs** — Run File on
-  the example in `docs/data-access.md`'s "Trying it without a database"
-  section. It needs no database server and no credentials, only SAS/ACCESS
-  Interface to DuckDB (licensed on verde). With a site library you can read
+- [x] **7.39** **The `PROC SQL` pass-through example runs** — Run File on
+  the code block in `docs/data-access.md`'s "Trying it without a database"
+  section, the one that starts `# 1. A database table behind a SAS/ACCESS
+  libref.` (the shorter example above that section needs a site library
+  and fails with `Libref MYDB is not assigned` without one). It needs no
+  database server and no credentials, only SAS/ACCESS Interface to DuckDB (licensed on verde). With a site library you can read
   behind another SAS/ACCESS engine, the example above that section works
   too, with `mydb.orders` replaced by your table.
   **Expect:** no error; the log shows the filter sent to DuckDB as
@@ -365,7 +367,11 @@ below, and `phase-7.md`'s 7d Runbook entry for the root cause.
   1.0 decision-record PR (#294), on `main` ahead of the release. The example ran under `PROC PYTHON` on verde through
   the SAS Viya MCP server the same day: 251 of 500 rows, filter pushed to
   DuckDB. `SAS.sd2df` writes its read's log to a separate file
-  (`proc printto`), so the trace is taken from a count in SAS instead.
+  (`proc printto`), so the trace is taken from a count in SAS instead
+  (no longer true after ADR-0052, PR #296; the count stays).
+  **2026-12-17 passed** in the extension on a `.vsix` with PR #296, on a
+  fresh session (Sean). A first attempt ran the shorter example above the
+  section by mistake; the wording above now names the block.
 - [x] **7.40** **Dragging a table into a `.py` editor asks how** — drag
   **SASHELP.CLASS** from the SAS Libraries tree and drop it into the open
   `.py` file.

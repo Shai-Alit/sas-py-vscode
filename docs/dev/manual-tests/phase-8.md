@@ -292,7 +292,7 @@ can open — any of `Public`/`Formats`/`Samples`/`SystemData`'s tables will do.
   gesture on it again (from the tree or the Command Palette history).
   **Expect:** the existing panel is revealed/refocused; no second tab or
   panel appears for the same table.
-- [ ] **8.25** **Switching deployments does not leak a stale panel** — open
+- [x] **8.25** **Switching deployments does not leak a stale panel** — open
   a CAS table on one connection profile, then switch to a different Viya
   connection profile whose deployment happens to expose a server/caslib/table
   with the exact same names, and open that one.
@@ -303,6 +303,9 @@ can open — any of `Public`/`Formats`/`Samples`/`SystemData`'s tables will do.
   available, note this box as not independently reachable** rather than
   forcing it — the same allowance §8.13 above takes for a single-CAS-server
   deployment.
+  **2026-12-17 passed** (Sean): `cas-shared-default` / `Samples` /
+  `COSTCHANGE`, which `verde` and a second deployment both expose, opened
+  on each profile in turn, gave two distinct panels.
 - [x] **8.26** **Closing the panel disposes cleanly** — close the CAS
   table's data-viewer tab/panel.
   **Expect:** no error appears in **Python on Viya: Show Log** or the

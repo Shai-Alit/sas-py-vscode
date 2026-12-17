@@ -5,10 +5,20 @@ All notable changes to this project are documented here.
 The format follows [Keep a Changelog 1.1.0](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-Until `1.0.0`, minor versions may contain breaking changes; they will always be
-called out under **Changed** with a migration note.
+From `1.0.0` on, a change that breaks a command, a setting or a saved
+connection profile comes only in a new major version, called out under
+**Changed** with a migration note. Before `1.0.0`, a minor version could carry
+one.
 
-## [Unreleased]
+## [1.0.0] - 2026-12-17
+
+### Changed
+
+- **Python on Viya is out of preview.** The Marketplace Preview badge is
+  gone. From here on, a change that breaks a command, a setting or a saved
+  connection profile comes only in a new major version, with a migration
+  note in this changelog. Apart from that promise, 1.0.0 adds only the two
+  fixes below.
 
 ### Fixed
 

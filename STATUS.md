@@ -353,8 +353,7 @@ that must not land before the release:
   connection profile comes only in a new major version, with a migration
   note. `[Unreleased]` becomes `## [1.0.0] - <date>`, with a **Changed**
   entry saying it is out of preview and that 1.0.0 adds that promise and
-  nothing else. It carries the `sd2df` fixes already under
-  `[Unreleased]`.
+  the `sd2df` fixes already under `[Unreleased]`, nothing else.
 - **`README.md`:** the "Status: preview" banner becomes "Status: 1.0,
   maintained", with the same promise.
 - **`.github/ISSUE_TEMPLATE/feature_request.yml`:** "the phase order after
@@ -363,22 +362,19 @@ that must not land before the release:
 - **`docs/release-checklist.md` D2:** pick the version by semver; preview
   came out with 1.0.0 and stays out.
 
-A draft of exactly these sits in this clone's `git stash` ("release/v1.0.0
-prep (uncommitted)") as a convenience. This list is the record.
+Done on branch `release/v1.0.0`, 2026-12-17: the edits above (plus the
+lockfile's version); a Marketplace listing refresh (description, keywords,
+categories, and a README title and Features list), with the kernel-picker
+keyword corrected to `notebookKernelJupyterNotebook` (`phase-9.md`); and manual items 7.39 and 8.25 ticked (both passed,
+Sean), with their outcome in the §8 amendment. 7.39 now names its code
+block. The stash draft is superseded and can be dropped.
 
-To finish:
-
-1. Cut `release/v1.0.0` from `main` (a stale local branch of that name,
-   at `a50f931`, holds nothing; delete it first) and make the edits above.
-2. Sean reruns 7.39 on a fresh session (Disconnect first), from that
-   walkthrough. Expect `DATE '2026-01-01'` in the log and 251 rows both
-   ways.
-3. 8.25: Sean runs it, or it gets a dated "not independently reachable"
-   note.
-4. Tick both rows in their manual-test files and add their outcome to
-   the §8 amendment's last sentence.
-5. Docs checks, then the adversarial review of the release branch, then
-   release checklist D4–D8.
+Docs checks and the adversarial review (in a subagent) are done and
+folded in. To finish: the PR; a release-workflow dry run
+(`docs/release-checklist.md` "Dry run") on `release/v1.0.0`, since
+`"preview"` is packaging metadata and 1.0.0 is the first release packaged
+and published with `@vscode/vsce` 4 and `ovsx` 1.5 (PR #291); then
+D4–D8.
 
 1.0.0 waited for the `sd2df` error slice (Sean's call); it ships in it.
 

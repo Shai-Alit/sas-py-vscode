@@ -1126,8 +1126,8 @@ carries the 1.0.0 version bump.
 > extension may take over some of these features, but that will take
 > years. Until then this extension is the main Python development extension
 > for Viya, and the place where improvements the SAS extension might later
-> adopt are tried first. So `v1.0.0` follows `v0.1.10` with no functional
-> change, `"preview": true` comes out of `package.json` in the same release,
+> adopt are tried first. So `v1.0.0` follows `v0.1.10` with no new
+> features (it carries the two `sd2df` fixes below), `"preview": true` comes out of `package.json` in the same release,
 > and later releases follow semantic versioning for commands, settings and
 > saved connection profiles. Checked against the criteria above the same
 > day: every Phase 11 gap is closed; Phases 12 and 13 are complete; issue
@@ -1137,9 +1137,10 @@ carries the 1.0.0 version bump.
 > as known limitations (`STATUS.md`; `docs/variables.md` documents the one
 > users meet that it did not already), and Phase 16's untried cases are
 > recorded in `docs/phases/phase-16.md`. Two manual rows were unrun at
-> the audit: 7.39 and 8.25. Both are settled before the release is cut
-> (`STATUS.md`). The audit's rerun of 7.39 found a defect, fixed before
-> 1.0 (Finding 16.7, PR #292).
+> the audit: 7.39 and 8.25. Both passed on 2026-12-17, before the release
+> was cut. The audit's rerun of 7.39 found a defect, fixed before 1.0
+> (Finding 16.7, PR #292), and a failed `sd2df`'s hidden error was fixed
+> too (ADR-0052, PR #296).
 
 > **What 1.0 does not require.** The second execution backend does not
 > gate it. That work was all of Phase 13 when this paragraph was written

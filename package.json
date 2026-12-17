@@ -1,13 +1,12 @@
 {
   "name": "python-on-viya",
   "displayName": "Python on Viya",
-  "description": "Write Python locally and run it on SAS Viya, using the Python environment managed inside Viya.",
-  "version": "0.1.11-dev",
+  "description": "Run Python files and Jupyter notebooks on SAS Viya, in Viya's managed Python environment, with no local Python needed. Works with pandas, SWAT/CAS and SAS libraries.",
+  "version": "1.0.0",
   "publisher": "shai-alit",
   "license": "Apache-2.0",
   "author": "Sean Ford",
   "private": false,
-  "preview": true,
   "repository": {
     "type": "git",
     "url": "https://github.com/Shai-Alit/sas-py-vscode.git"
@@ -35,15 +34,29 @@
   "categories": [
     "Programming Languages",
     "Data Science",
-    "Other"
+    "Notebooks",
+    "Snippets"
   ],
   "keywords": [
     "sas",
     "viya",
+    "sas viya",
     "python",
+    "jupyter",
+    "notebook",
+    "ipynb",
+    "kernel",
+    "notebookKernelJupyterNotebook",
+    "pandas",
+    "swat",
+    "cas",
+    "proc python",
+    "sas libraries",
+    "sas content",
+    "data science",
     "remote execution",
-    "compute",
-    "notebookKernelPython"
+    "remote python",
+    "compute"
   ],
   "main": "./dist/extension.js",
   "l10n": "./l10n",

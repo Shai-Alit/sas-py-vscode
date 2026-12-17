@@ -901,8 +901,12 @@ inserted ahead of it) (`docs/phases/phase-12.md`), added at the Phase
 No new GitHub issues are being filed while the project is pre-release /
 invite-only — tracked work lives in the phase files and as `fix/` PRs. Revisit
 issue tracking once past "preview". That revisit was a named 1.0 gate
-(`PRODUCTION_PLAN.md` §8); with 1.0 retired on 2026-10-02, it no longer
-applies.
+(`PRODUCTION_PLAN.md` §8).
+
+> **Superseded 2026-12-17.** Issue tracking is open, with bug-report and
+> feature-request templates under `.github/ISSUE_TEMPLATE/`, and users file
+> issues there. With 1.0 back on (§8's 2026-12-17 amendment), that gate
+> applies again, and it holds.
 
 ## Finding-numbering scheme changed 2026-09-09
 

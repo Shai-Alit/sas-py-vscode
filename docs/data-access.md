@@ -104,6 +104,8 @@ proc sql;
     where order_date >= '01JAN2026'd;
 quit;
 options sastrace=',,,d' sastraceloc=saslog nostsuffix;
+/* The count is not used: reading the view here puts the traced,
+   pushed-down query in this run's log. */
 proc sql noprint;
   select count(*) into :viewrows trimmed from work.recent_orders;
 quit;

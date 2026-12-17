@@ -514,6 +514,46 @@ step would recover them; it is left for a later slice.
       (2026-12-17).
 - [x] Merged: PR #292, `25a3c84`, 2026-12-17.
 
+### Next slice (planned): show a failed `sd2df`'s own error, 2026-12-17
+
+**Why.** The fix above leaves one gap. The run in which `sd2df` fails
+shows only "Unhandled Python exception", because its `ERROR:` lines and
+its traceback went to `sas2py.log` (Finding 16.7). A user has to know to
+print that file. An ordinary Python exception is not affected: its
+traceback already reaches the output (Finding 39). This slice shows the
+file's content as that run's error, so the user sees why `sd2df` failed.
+Manual item 16.27 showed that printing the file from a later run works
+in the extension.
+
+**Planned design.** Only `execute()`'s job changes:
+
+1. Before the user's step, delete any `sas2py.log` left in WORK, so what
+   the file holds afterwards came from this run.
+2. After the user's step, a second `proc printto; run;`. The run's figure
+   flush and Variables snapshot then reach the log again, so the failing
+   run's Variables view works too (the adversarial review's third point
+   on PR #292).
+3. When the run failed and the file exists, print it into the job's log
+   between markers. The extension shows it as the run's error detail and
+   keeps it out of everything else that reads the log. A successful run
+   prints nothing.
+
+**To probe on `verde` before any code** (each runs code in a compute
+session, so each needs the developer's approval):
+
+- Does a second `sd2df` add to `sas2py.log` or overwrite it?
+- Does `SAS.df2sd` use the same file?
+- What log type do the printed lines arrive as? A `put` line that starts
+  `ERROR:` may arrive typed `error`, which the extension treats
+  differently from `normal`.
+- Does deleting the file between runs upset a later `sd2df`?
+
+**Open questions for the design.**
+
+- Whether to print the whole file or only from its first `ERROR:` line.
+  A large read also writes socket notes there.
+- Whether the printed `ERROR:` lines belong in the Problems view.
+
 ---
 
 ## Probe findings

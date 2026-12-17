@@ -318,6 +318,11 @@ day PR #291 (`5aadf86`) took the dev-tooling Dependabot group and
 `@vscode/vsce` 4, with the lockfile regenerated so Node 22's npm can
 install it (ADR-0005 amended). Both ship in the next release.
 
+**Next: show a failed `sd2df`'s own error, planned 2026-12-17.** The run
+in which `sd2df` fails still hides its traceback in `sas2py.log`. The plan
+and the four probes it needs first are in `docs/phases/phase-16.md`'s
+"Next slice (planned)" Runbook entry. No code yet.
+
 ## Phase 5→6 housekeeping — done 2026-09-09
 
 Full write-up in `docs/status-archive.md`; the outcomes:

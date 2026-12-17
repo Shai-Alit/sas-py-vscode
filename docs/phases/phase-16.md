@@ -572,6 +572,10 @@ extension).
 - [x] Merged: [PR #296](https://github.com/Shai-Alit/sas-py-vscode/pull/296),
       squash `366ffbb`, 2026-12-17.
 
+**Both post-release fixes released in `v1.0.0`, 2026-12-17,** from release
+PR [#297](https://github.com/Shai-Alit/sas-py-vscode/pull/297) (squash
+`89de77c`; [GitHub Release](https://github.com/Shai-Alit/sas-py-vscode/releases/tag/v1.0.0)).
+
 ---
 
 ## Probe findings

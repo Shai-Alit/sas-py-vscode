@@ -1127,9 +1127,10 @@ carries the 1.0.0 version bump.
 > years. Until then this extension is the main Python development extension
 > for Viya, and the place where improvements the SAS extension might later
 > adopt are tried first. So `v1.0.0` follows `v0.1.10` with no new
-> features (it carries the two `sd2df` fixes below), `"preview": true` comes out of `package.json` in the same release,
-> and later releases follow semantic versioning for commands, settings and
-> saved connection profiles. Checked against the criteria above the same
+> features (it carries the two `sd2df` fixes below), `"preview": true`
+> comes out of `package.json` in the same release, and later releases
+> follow semantic versioning for commands, settings and saved connection
+> profiles. Checked against the criteria above the same
 > day: every Phase 11 gap is closed; Phases 12 and 13 are complete; issue
 > tracking is open with templates; the Open VSX namespace is granted. Each
 > gap found since has its call: Phase 13's four are known limitations

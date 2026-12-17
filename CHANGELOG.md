@@ -17,9 +17,13 @@ called out under **Changed** with a migration note.
   is not assigned, the session's SAS log stayed redirected to a file. Every
   later run then showed only "Finished.", printed nothing, and the
   Variables view could not read its variables, until you disconnected.
-  Each run now puts the log back first. The run that fails still shows no
-  traceback and no variables; the troubleshooting guide shows how to print
-  the traceback.
+  Each run now puts the log back first.
+- **A failed `SAS.sd2df` or `SAS.df2sd` now shows why it failed.** The SAS
+  `ERROR:` lines that say what went wrong, the traceback, and anything the
+  run printed used to be hidden in a file, so the run said only "Unhandled
+  Python exception". Each run now shows them in its output, and the run's
+  Variables view works too. If your code calls `SAS.hideLOG(True)`, that
+  still hides them for the rest of that run.
 
 ## [0.1.10] - 2026-12-16
 

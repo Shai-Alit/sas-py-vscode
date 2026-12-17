@@ -254,6 +254,14 @@ function variableName(href: string): string | undefined {
   return /eq\(name,'(.*)'\)/.exec(filter)?.[1];
 }
 
+/** Whether a job's code is `reset()`'s: {@link RESTART_STATEMENT} followed
+ * by `run;`. */
+function isResetJob(body: unknown): boolean {
+  const code = (body as { code?: string[] }).code ?? [];
+  const at = code.indexOf(RESTART_STATEMENT);
+  return at !== -1 && code[at + 1] === "run;";
+}
+
 /** The `ComputeClient` `ProcPythonBackend` talks to. Every request is
  * answered from `slot`'s current job, or from nothing worth naming — there is
  * exactly one run in flight at a time, matching `ProcPythonBackend`'s own
@@ -325,13 +333,10 @@ export function buildClient(
           // complete. `recorded-connection.ts` turns this off on purpose —
           // see this function's own doc comment. Matched as a whole
           // element anywhere in the array, not at `[0]`: the job starts with
-          // the syntax-check recovery prefix (ADR-0039).
-          if (
-            autoFinishReset &&
-            (request.body as { code?: string[] }).code?.includes(
-              RESTART_STATEMENT,
-            ) === true
-          ) {
+          // the syntax-check recovery prefix (ADR-0039). It must be followed
+          // by `run;`: a restarting `execute()` job sends the same statement
+          // followed by `submit;`, for its transfer-log step (ADR-0052).
+          if (autoFinishReset && isResetJob(request.body)) {
             job.finish(true, undefined);
           }
           return ok(

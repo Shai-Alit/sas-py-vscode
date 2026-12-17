@@ -95,8 +95,8 @@ quit;
 
 # 2. The example above, plus a count through the view with sastrace on.
 #    The trace writes the SQL sent to DuckDB to the SAS log, so you can see
-#    the filter reach the engine as DATE '2026-01-01'. It is taken from the
-#    count because SAS.sd2df writes its own read's log to a separate file.
+#    the filter reach the engine as DATE '2026-01-01'. The trace is on only
+#    for the count, and off again before SAS.sd2df reads the view.
 SAS.submit("""
 proc sql;
   create view work.recent_orders as

@@ -318,15 +318,16 @@ day PR #291 (`5aadf86`) took the dev-tooling Dependabot group and
 `@vscode/vsce` 4, with the lockfile regenerated so Node 22's npm can
 install it (ADR-0005 amended). Both ship in the next release.
 
-**Next: show a failed `sd2df`'s own error, planned 2026-12-17.** The run
-in which `sd2df` fails still hides its traceback in `sas2py.log`. The plan
-and the four probes it needs first are in `docs/phases/phase-16.md`'s
-"Next slice (planned)" Runbook entry (PR #293, `76d4768`). No code yet.
-Start with the four probes on `verde`; each runs code in a compute
-session, so describe it and get Sean's approval first. Then settle the
-entry's two open design questions with Sean, build it on a `feat/`
-branch, and give it the adversarial review and manual items before any
-PR.
+**In progress: a failed `sd2df` shows its own error, 2026-12-17.** On
+branch `feat/sd2df-error-in-log`. The probes (Findings 16.9–16.12) found
+`sas2py`'s own switch, so instead of printing `sas2py.log` every run calls
+`SAS.hideLOG(False)` in a step that also does the run's restart
+([ADR-0052](docs/adr/0052-every-run-shows-the-data-transfer-log.md),
+Sean's choice). The adversarial review is done and folded in, manual
+items 16.28–16.32 pass, and `npm run verify` is green (2,555 unit). Next:
+the PR, then mark it merged. Record in
+`docs/phases/phase-16.md`'s "a failed `sd2df` shows its own error"
+Runbook entry.
 
 **`v1.0.0` is being prepared (Sean's call, 2026-12-17), paused for the
 slice above.** SAS's own extension may take over some of these features,

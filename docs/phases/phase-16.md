@@ -514,45 +514,62 @@ step would recover them; it is left for a later slice.
       (2026-12-17).
 - [x] Merged: PR #292, `25a3c84`, 2026-12-17.
 
-### Next slice (planned): show a failed `sd2df`'s own error, 2026-12-17
+### Post-release fix: a failed `sd2df` shows its own error, 2026-12-17
 
 **Why.** The fix above leaves one gap. The run in which `sd2df` fails
-shows only "Unhandled Python exception", because its `ERROR:` lines and
-its traceback went to `sas2py.log` (Finding 16.7). A user has to know to
-print that file. An ordinary Python exception is not affected: its
-traceback already reaches the output (Finding 39). This slice shows the
-file's content as that run's error, so the user sees why `sd2df` failed.
-Manual item 16.27 showed that printing the file from a later run works
-in the extension.
+shows only "Unhandled Python exception", because its `ERROR:` lines, its
+traceback and even what it printed went to `sas2py.log` (Findings 16.7
+and 16.9). An ordinary Python exception is not affected: its traceback
+already reaches the output (Finding 39).
 
-**Planned design.** Only `execute()`'s job changes:
+**Design changed by the probes.** The plan was to print `sas2py.log` into
+the failed run's log between markers (design A, recorded in ADR-0052).
+The probes found the file only ever grows, by about 150 lines of socket
+notes per transfer, and its printed `ERROR:` lines arrive typed `error`
+(Finding 16.9). They also found `sas2py`'s own switch, `SAS.hideLOG(False)`,
+which stops the redirect altogether (Finding 16.11). Sean chose that
+(design B). A restart turns the hiding back on (Finding 16.12), so the call
+needs a step of its own that also takes over the run's restart. The plan's
+two open questions (whole file or from the first `ERROR:`; Problems view)
+fall away: there is no file, and the `ERROR:` lines are output like those
+of any failing `SAS.submit()` step. The Problems view still takes the
+run's error from its traceback, as before.
 
-1. Before the user's step, delete any `sas2py.log` left in WORK, so what
-   the file holds afterwards came from this run.
-2. After the user's step, a second `proc printto; run;`. The run's figure
-   flush and Variables snapshot then reach the log again, so the failing
-   run's Variables view works too (the adversarial review's third point
-   on PR #292).
-3. When the run failed and the file exists, print it into the job's log
-   between markers. The extension shows it as the run's error detail and
-   keeps it out of everything else that reads the log. A successful run
-   prints nothing.
+**Fix ([ADR-0052](../adr/0052-every-run-shows-the-data-transfer-log.md),
+amending ADR-0041).** `execute()`'s job runs `transferLogStep()` inside the
+ODS wrapper, ahead of the startup snippet's step and the user's:
+`proc python [restart]; submit; getattr(SAS, "hideLOG", lambda hide: None)(False); endsubmit; run;`,
+one statement to a line.
+Neither later step restarts any more. The `getattr` makes the call a no-op
+on a `sas2py` without `hideLOG`. The step's bare `>>>` prompt lines are
+dropped from its call's echo to the next statement's; if log lines are
+dropped in that span, prompts show again. `reset()` is unchanged. The test
+helper now tells a reset job by `proc python restart;` followed by `run;`,
+since a restarting run's first step starts with the same statement. The
+troubleshooting entry from the fix above is replaced: the error now shows
+in the run itself. The setting lasts one run: a startup snippet's own
+`SAS.hideLOG(True)` holds only for the run that seeds it (ADR-0052 §2).
+`cellRunnerStatements` loses its `restart` parameter.
 
-**To probe on `verde` before any code** (each runs code in a compute
-session, so each needs the developer's approval):
+**Also settled.** A failing `df2sd` does not raise and puts the log back,
+so it never silenced a session; its `ERROR:` lines should now show too
+(Finding 16.10, read from source; manual item 16.32 confirmed it in the
+extension).
 
-- Does a second `sd2df` add to `sas2py.log` or overwrite it?
-- Does `SAS.df2sd` use the same file?
-- What log type do the printed lines arrive as? A `put` line that starts
-  `ERROR:` may arrive typed `error`, which the extension treats
-  differently from `normal`.
-- Does deleting the file between runs upset a later `sd2df`?
-
-**Open questions for the design.**
-
-- Whether to print the whole file or only from its first `ERROR:` line.
-  A large read also writes socket notes there.
-- Whether the printed `ERROR:` lines belong in the Problems view.
+- [x] Manual items 16.28–16.32 pass on a `.vsix` from this branch,
+      2026-12-17.
+- [x] Adversarial review run (in a subagent) and answered, 2026-12-17.
+      Folded in: the dropped-lines test never reached its branch (rebuilt
+      on two pages, and checked to fail without the line it guards); a
+      snippet's `hideLOG(True)` lasts only for the run that seeds it
+      (documented); 16.29 expected the banner only once; the `df2sd` and
+      socket-note claims were stronger than the findings (marked, and
+      16.32 added); a step failure's attribution (accepted, ADR-0052 §6);
+      nits.
+- [x] **Verify, 2026-12-17, on the final code (after the review fixes):**
+      `npm run verify` green on a clean `out/`: 2,555 unit passing,
+      coverage 97.03/96.49/96.54/97.03 (lines/branches/functions/statements).
+- [ ] Merged.
 
 ---
 
@@ -561,7 +578,8 @@ session, so each needs the developer's approval):
 Numbered phase-scoped as `16.x` (`CLAUDE.md`'s 2026-09-09 rule), starting
 at 16.1; nothing here continues another phase's sequence. All on `verde`
 (Viya 4), 2026-12-16, as an ordinary user. Findings 16.7 and 16.8 were
-added 2026-12-17 by the post-release fix in the Runbook.
+added 2026-12-17 by the first post-release fix in the Runbook, and 16.9 to
+16.12 the same day by the second.
 
 ### Finding 16.1 — On the SAS Server, names clash exactly, and a file blocks a folder (2026-12-16)
 
@@ -725,8 +743,8 @@ line; the order the extension submits, after `options nosyntaxcheck;`, is
 exercised by manual item 16.26.
 
 **Not settled.** Whether Finding 13.41's invalid column names fail by the
-same path (likely, not re-probed), and whether `df2sd` can fail the same
-way.
+same path (likely, not re-probed). `df2sd` does not fail this way: Finding
+16.10.
 
 ### Finding 16.8 — A compute job's log pages intact across a `proc printto` redirect (2026-12-17)
 
@@ -744,3 +762,118 @@ finished log at `limit=5` gave the same.
 
 **What this establishes.** The log reader is not why output went missing
 after an `sd2df`; Finding 16.7 is.
+
+### Finding 16.9 — `sas2py.log` only grows, and a failed `sd2df` puts the run's own output in it (2026-12-17)
+
+**Documented.** SAS's `PROC PRINTTO`: `log=` without `NEW` adds to an
+existing file. `sas2py`'s `hideLOG` docstring (Finding 16.11) calls the
+file a cache that `clearLOG()` empties.
+
+**Observed (`verde`, 2026-12-17; throwaway compute sessions created for the
+probe in the SAS Job Execution compute context, deleted afterwards):**
+
+- A successful `sd2df` of `sashelp.class` writes 158 lines to
+  `sas2py.log`, mostly socket notes, ending with `proc printto log=LOG;
+  run;`. A second, in a later job, makes it 316. Within one run, a
+  successful call then a failing one leave both, 249 lines. Nothing
+  overwrites it.
+- After a failing `sd2df`, the file holds the SAS `ERROR:` lines
+  (`ERROR: Libref NOLIB is not assigned.`, then the view-load error), then
+  `ERROR: Unhandled Python exception.`, then what the run printed *before*
+  the failing call, then the `ValueError` traceback. PROC PYTHON writes the
+  step's output when the step ends, after the redirect.
+- A line printed with `put` from a DATA step is typed by its text: one
+  starting `ERROR:` arrives `error`, `WARNING:` arrives `warning`, and the
+  traceback and an `ERROR:` line with two leading spaces arrive `normal`.
+  So printing the file back types its `ERROR:` lines `error`.
+- `fdelete` on a missing `sas2py.log` returns `-20006`, writes no `WARNING`
+  or `ERROR`, and leaves `SYSCC` at `0`. After a delete, including right
+  after a failure, `sd2df` creates the file again and reads 19 rows.
+
+**What this establishes.** Printing the file would show the run's output
+and error, but with every earlier transfer's notes and with typed `ERROR:`
+lines. ADR-0052 turns the redirect off instead.
+
+**Not settled.** A failing `sd2df` called from the startup snippet; a
+`sas2py.log` from a session with notes off (the probes ran with notes on).
+
+### Finding 16.10 — A failing `SAS.df2sd` logs to the same file, but does not raise and puts the log back (2026-12-17)
+
+**Documented.** `hideLOG`'s docstring: the setting covers `sd2df()` and
+`df2sd()`.
+
+**Observed (`verde`, 2026-12-17, as in Finding 16.9):**
+
+- `df2sd` and `sd2df` both read the current log destination from
+  `SYSPRINTTOLOG`, then redirect to `sas2py.log`, only when the `SAS`
+  object's `_printto` flag is set. A successful `df2sd` of a three-row
+  DataFrame into `work.p2` leaves the file there.
+- `df2sd` into a table in an unassigned libref did not raise. It printed
+  `Socket connection failed during data transfer. Check the LOG for
+  issues.`, the job ended `error`, and the file held `ERROR: Libref NOLIB
+  is not assigned.` The next job, sent without ADR-0039's `proc printto;
+  run;`, logged normally.
+
+**What this establishes.** A failed `df2sd` never silenced a session, but
+before ADR-0052 its cause was only in the file.
+
+### Finding 16.11 — `SAS.hideLOG(False)` stops `sd2df`'s redirect, and the error reaches the job's log (2026-12-17)
+
+**Documented.** A WUSS 2024 paper (Jim Box, "Running Python Code Inside a
+SAS Program") documents `SAS.hideLOG(True)` as sending Python output to
+`sas2py.log` with `PROC PRINTTO` and `hideLOG(False)` as sending it back,
+and calls printing to the SAS log the default. SAS's own PROC PYTHON
+reference was not retrieved.
+
+**Observed (`verde`, 2026-12-17, as in Finding 16.9):**
+
+- In PROC PYTHON, `SAS` is a `sas2py.SAS2py`. Its `__init__` sets
+  `self._printto = True`. `hideLOG(self, tf: bool)` sets
+  `self._printto = bool(tf)`, and its docstring says `True` is the default:
+  the SAS log of `sd2df()` and `df2sd()` is cached and can be shown with
+  `printLOG()` or cleared with `clearLOG()`. No environment variable
+  controls it. **The paper is wrong about the default; the docstring is
+  right.**
+- A step calling `SAS.hideLOG(False)` adds nothing to the log beyond the
+  step's own prompt lines.
+- After it, a failing `sd2df` on a view over an unassigned libref writes
+  into the job's own log: both `ERROR:` lines typed `error`,
+  `ERROR: Unhandled Python exception.`, what the run printed before the
+  call, and the full traceback, typed `normal`. No `sas2py.log` is
+  created, the job ends `error` with `SYSCC` 1012, and the next job logs
+  normally without the `proc printto; run;` reset.
+- With the hiding off, a successful `sd2df` writes about 40 lines into the
+  job's log: the socket notes, including the compute pod's host name and
+  IP, all typed `note`.
+- Setting `_printto` directly does the same; the flag survives into later
+  jobs in the same interpreter.
+
+**What this establishes.** `hideLOG(False)` is the documented way to show
+`sd2df`'s and `df2sd`'s log, and it fixes both the hidden error and the
+silenced session at the source. ADR-0052 relies on it.
+
+### Finding 16.12 — A restart turns the hiding back on, and a step that sets it adds only prompt lines (2026-12-17)
+
+**Observed (`verde`, 2026-12-17, as in Finding 16.9).** A user's step was
+stood in for by `proc python [restart] infile=<fileref>; run;` on a
+one-line file printing `SAS._printto`:
+
+- Flag set `False` in a `proc python; submit; … endsubmit; run;` step,
+  then the user's step without `restart`: it read `False`.
+- The same, with the user's step restarting: it read `True` (`Previous
+  Python state destroyed`, then a new interpreter).
+- The flag step doing the restart (`proc python restart; submit; …`), then
+  the user's step without one: it read `False`.
+- The flag step's statements, each its own element of the job's code,
+  arrive as `source` echoes. Its only other lines are `>>>` and `>>> `,
+  typed `normal`, after its `run;` echo and before the next statement's.
+  When it restarts, `Python initialized.` (a `note`) and the two banner
+  lines (`normal`) come from it instead of the user's step.
+
+**What this establishes.** The call must run after the run's last restart,
+so the step that makes it has to do the restart (ADR-0052). The step's
+prompts are the only new visible lines.
+
+**Not settled.** The exact line ADR-0052 sends,
+`getattr(SAS, "hideLOG", lambda hide: None)(False)`, was not itself
+probed; manual items 16.28–16.32 cover it in the extension.

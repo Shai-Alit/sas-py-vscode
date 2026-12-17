@@ -263,3 +263,52 @@ you made `big_upload`.
       "Finished with an error after `SAS.sd2df`" entry. **Expect:** the
       output shows `ERROR: Libref NOLIB is not assigned.` and the
       `ValueError` traceback from `sd2df`.
+
+## Post-release fix — a failed `sd2df` shows its own error
+
+Install a `.vsix` built from the fix's branch and connect to `verde`.
+Disconnect first if a session is already open, so each item starts fresh.
+
+### Items
+
+- [x] **16.28** **A failed `sd2df` shows its error.** Run File on a file
+      holding
+
+      ```python
+      print("before")
+      SAS.submit("proc sql; create view work.bad as select * from nolib.orders; quit;")
+      df = SAS.sd2df("work.bad")
+      ```
+
+      **Expect:** **Finished with an error.**, and the output shows
+      `before`, `ERROR: Libref NOLIB is not assigned.` and the `ValueError`
+      traceback from `sd2df`. The Variables view shows this run's variables, with no
+      "could not be read" banner. Before the fix the output showed only
+      "Unhandled Python exception".
+- [x] **16.29** **A plain run shows no extra prompts.** Run File on a file
+      holding `print("hello")`, then on it again. **Expect:** each run's
+      output is the interpreter banner and `hello` (Run File restarts, so
+      the banner shows every time, as before), with no more bare `>>>`
+      lines than a run showed before the fix.
+- [x] **16.30** **A successful `sd2df` stays quiet.** Run File on a file
+      holding `df = SAS.sd2df("sashelp.class"); print(len(df))`.
+      **Expect:** `19`, and no `NOTE:` lines or socket details (`The file
+      SOCK is:`, a host name or IP) in the output.
+- [x] **16.31** **A notebook cell shows it too, and `hideLOG(True)` still
+      hides it.** In a `.ipynb` on the same profile, run a cell holding the
+      three lines from 16.28. **Expect:** the cell's output shows the
+      `ERROR:` lines and the traceback. Then run a cell holding
+      `SAS.hideLOG(True)` followed by the `sd2df` line from 16.28.
+      **Expect:** only "Unhandled Python exception", as before the fix,
+      and the next cell (`print("next")`) prints `next`.
+- [x] **16.32** **A failed `df2sd` shows its error.** Run File on a file
+      holding
+
+      ```python
+      import pandas as pd
+      SAS.df2sd(pd.DataFrame({"x": [1]}), "nolib.x")
+      ```
+
+      **Expect:** **Finished with an error.**, and the output shows
+      `ERROR: Libref NOLIB is not assigned.` and `Socket connection failed
+      during data transfer.` Before the fix it showed only the socket line.

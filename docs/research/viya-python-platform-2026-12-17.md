@@ -83,8 +83,15 @@ extension apart. The gap it can own is a Databricks Connect-style experience
 on full Viya: local VS Code, with Viya's data, jobs, models and governance
 one click away.
 
-**What happens next either way.** The probes in §14. Several recommendations
-in both parts rest on documented shapes nobody has measured yet.
+**Routes around PROC PYTHON (§15).** CAS Gateway, MAS/PyMAS and Batch
+commands all run Python without PROC PYTHON. None of them replaces it for
+interactive work: each gives up the SAS session, or CAS, or both. The
+realistic shape is a hybrid. PROC PYTHON stays the interactive backend, and
+the others are added behind ADR-0015's execution-backend seam.
+
+**What happens next either way.** The probes in §14 and §15. Several
+recommendations in both parts rest on documented shapes nobody has measured
+yet.
 
 ---
 
@@ -611,7 +618,7 @@ demonstrated demand.
 
 ## 14. Suggested probes
 
-The read-only probes (P7, P11, P12, P13, P15 and the `GET` half of P10) ran
+The read-only probes (P7, P11, P12, P13, P15, the `GET` half of P10, and the MAS and Batch reads for §15) ran
 on 2026-12-17. §14.1 has their results. None of the others has run.
 
 Each probe is phrased as the question it settles. A probe that settles its
@@ -734,6 +741,22 @@ or changed.
     search has its own collection media type and refuses the generic one.
   - Stored table profiles (`level=dataDictionaryAndProfile`) and
     ordinary-user access are **not settled**.
+- **MAS module sources and Batch (for §15).**
+  - **MAS sources.**
+    - `GET /microanalyticScore/modules` → 242 modules, all with
+      `language: ds2` and `scope: public`.
+    - The module's `source` link advertises
+      `application/vnd.sas.microanalytic.module.source`. Sent verbatim as
+      `Accept`, that type gets **`406`**. With the `+json` suffix, or as
+      `application/json`, it gets `200`. This is the same link-type pattern
+      as Findings 14 and 15.3, now seen in a third service.
+    - At least five module sources wrap PyMAS.
+  - **Batch.**
+    - `GET /batch/` advertises `createJobCommandBatch`,
+      `createJobCommandInteractive`, `createJobSASBatch` and
+      `createJobSASLineMode`, among others.
+    - `GET /batch/contexts` → 2 contexts, `default` and `default-cmd`.
+      Neither mentions Python.
 
 **Source reads, not probes**, which settle claims in this memo:
 
@@ -742,6 +765,139 @@ or changed.
 - whether `sas-mcp-server`'s latest release added any Python tool;
 - the 2026.09 release notes on whether Copilot handles R (the two passes
   disagree).
+
+---
+
+## 15. Routes to Python that don't go through PROC PYTHON
+
+**Asked on 2026-12-17.** Can Python run on Viya without PROC PYTHON, the way
+Intelligent Decisioning runs it, and what would that cost in CAS and Compute
+access?
+
+**The short answer** is yes, but none of the routes replaces PROC PYTHON for
+interactive development.
+
+- The Compute REST API has no route around PROC PYTHON. Its `jobRequest`
+  carries SAS code (`code` or `codeUri`) and has no language field.
+- Other services do run Python without it. SAS's own guide, _SAS Viya
+  Platform: Integration with External Languages_, has separate chapters for
+  running Python programs in batch, for Python with FERMI, and for Python with
+  SAS Micro Analytic Service.
+- Every one of those routes gives up the SAS session (WORK, librefs, macro
+  variables and the `SAS` callback object), or CAS, or both. Most of them also
+  give up keeping Python state from one run to the next.
+
+### The routes
+
+| Route | How it's reached | Where Python runs | CAS access | SAS-session access | State between calls | What comes back |
+|---|---|---|---|---|---|---|
+| **PROC PYTHON** (today) | Compute jobs | A subprocess of the SAS Compute server | Through swat with a token (12.9, 12.25) | Full (`SAS` callbacks) | Persists for the session (38) | The SAS log (§3) |
+| **CAS Gateway** (`gateway.runLang`; PROC GATEWAY) | A CAS action on a CAS session: swat, or the CAS REST API **[REST shape unprobed]** | One or more Python sessions on CAS workers and threads | **Native.** `gateway.read_table`/`write_table` take pandas or Arrow, partitioned across sessions | **None.** All data must be in CAS; it "cannot point to SAS 9 libraries on disk" | "Your data is not preserved between runs" | Structured: `gateway.return_table`, `gateway.return_result`. Where `print()` and exceptions go is undocumented |
+| **MAS PyMAS** (how Intelligent Decisioning runs Python) | `POST /microanalyticScore/modules` publishes a DS2 module that wraps the Python; `POST .../modules/{m}/steps/{s}` executes it | A Python process MAS manages (`MAS_PYPATH`); "compile once, execute many" | None built in (the code could call swat itself) | None | The module process persists, but the contract is a function call | Typed JSON outputs, declared in an `"Output: ..."` docstring on an `execute(...)` function |
+| **Batch commands** (`sas-viya batch`; Batch API) | Batch API jobs | A batch server pod, running a command such as `python script.py` | Through swat, if the pod is configured for it **[unprobed]** | None | None; each job is a fresh run | The job's files and output |
+| **DS2 PyMAS / FCMP Python objects** | PROC DS2 or PROC FCMP (Compute); DS2 in CAS | A Python process that MAS manages | Row-wise, through DS2 in CAS | Yes, called from SAS code | Per-function | Function return values |
+| **Model Studio Open Source Code node** | The Model Studio UI only (`DM_PYPATH`) | — | Pipeline data | — | — | Pipeline outputs |
+| **Local Python + swat + Compute REST** (this extension's local run target, ADR-0020) | The client machine | The developer's laptop | Through swat | Compute only through REST or saspy, with no `SAS` callbacks | Local | Local |
+
+**What the read-only probes showed on this deployment** (2026-12-17, admin
+token; see §14.1):
+
+- **Batch.** `GET /batch/` advertises `createJobCommandBatch` and
+  `createJobCommandInteractive` as operations separate from
+  `createJobSASBatch` and `createJobSASLineMode`. There is a batch context
+  named `default-cmd`. Whether `python` is on the batch pod's path is
+  **unprobed**.
+- **MAS.** Every MAS module reports `language: ds2`, including the ones that
+  wrap Python, which fits the documented PyMAS design. A scan of module
+  sources (`GET .../modules/{id}/source`) found at least five whose DS2
+  wraps PyMAS: `py.publish(`, plus a `def execute` in the embedded Python.
+  So Python reaches MAS on this deployment the way Intelligent Decisioning
+  publishes it. The scan's totals are not reliable, because some source reads
+  failed, so "at least five" is the claim.
+
+### Can these routes reach libnames and CAS data?
+
+This is the deciding question. The key fact is that **a libname is a
+SAS-session object**. It exists only inside a Compute (or Batch SAS) server
+that ran the `LIBNAME` statement. Python can read a libref's tables
+in-process only if it runs inside that session. Every other route needs a
+second path to the same data.
+
+| Route | SAS libnames (Compute librefs) | CAS tables |
+|---|---|---|
+| **PROC PYTHON** | **Yes, in-process**: `SAS.sd2df`/`df2sd` and `SAS.submit` (7.11) | Yes, through swat with a token (8.5; it goes stale, 12.25) |
+| **CAS Gateway** | **No.** The guide says all data must be in CAS and the action "cannot point to SAS 9 libraries on disk." The data has to be loaded into a caslib first, by SAS code or by a caslib defined over the same source | **Yes, natively and in parallel**: `gateway.read_table`/`write_table`, as pandas or Arrow, from any caslib the user can read |
+| **MAS PyMAS** | **No.** The function sees only its arguments | **No**, not built in. The Python could open its own swat connection, but MAS gives it no user token **[unconfirmed]** |
+| **Batch commands** | **No.** No SAS session runs | Only through swat, and only if the batch pod supplies a host, a certificate and a token **[unprobed]** |
+| **DS2 PyMAS / FCMP Python** | Indirectly: the *SAS code* calling the function reads the libref, and the Python sees one row's arguments at a time | Indirectly, the same way, through DS2 running in CAS |
+| **Local Python + swat + REST** | **Only over REST.** Compute's data API pages rows (this extension's data viewer, ADR-0027), or saspy, both at transfer cost and needing a Compute session | Yes, through swat |
+
+**What that means in practice:**
+
+- **Data that lives in or can be loaded into CAS** can be reached without
+  PROC PYTHON. CAS Gateway is the strongest route for it. Many sources that
+  sites expose as librefs (databases, Parquet, SAS data sets on shared
+  storage) can also be exposed as caslibs. Whether a given site has done so is
+  a site decision, not something the extension controls.
+- **Data reachable only through a Compute libref** keeps PROC PYTHON as the
+  only in-process route. That covers WORK, a libref assigned in the user's own
+  session, and a SAS/ACCESS engine configured only on Compute. The
+  alternatives are to load it into CAS first (one SAS step), or to page it
+  over REST.
+- **So no route both drops PROC PYTHON and keeps full libname access.** That
+  is a structural limit, not a gap in the research. Part A's kernel proposal
+  (Tier 2) keeps the `SAS` object for exactly this reason. Its design runs the
+  kernel inside the SAS session rather than beside it.
+
+### What this means for the CAS-and-Compute concern
+
+1. **No single route keeps both CAS and the SAS session except PROC
+   PYTHON.** PROC PYTHON keeps the session and reaches CAS through swat.
+   Every alternative gives up the session.
+2. **CAS Gateway keeps CAS, and on data access it is better than PROC
+   PYTHON.**
+   - Reads and writes are Arrow-native and parallel.
+   - Results come back as structured tables and dictionaries, not log text.
+   - It gives up Compute, librefs and the `SAS` object, and nothing carries
+     over between runs.
+   - It fits data-parallel work on CAS tables, not a REPL.
+3. **MAS keeps neither.** It is the right tool for deploying a function, not
+   for developing one. It could back Part B item 4 (register a model and get
+   an endpoint).
+4. **Batch commands keep neither, but they are real background Python.** They
+   could back Part B item 1 (background jobs) without wrapping Python in a SAS
+   job, if `python` is available in the batch pod.
+
+**So the realistic shape is a hybrid, not a replacement:**
+
+- **PROC PYTHON** stays the interactive backend.
+- **CAS Gateway** becomes a second backend for CAS-heavy work.
+- **Batch commands** (or Job Execution) handle runs that must outlive the
+  editor.
+
+ADR-0015's execution-backend seam was designed for exactly this kind of
+addition. Each backend would need its own ADR and probes before it is built.
+
+### What this changes in Part A
+
+- **CAS Gateway is a precedent.** It proves SAS already ships a Python
+  execution surface that returns structured results rather than log text, and
+  moves data as Arrow. Tier 1 (structured outcome, typed results) and Tier 4
+  (Arrow) would extend an existing pattern into Compute, not invent one.
+- **MAS is a second precedent.** It already manages a persistent Python
+  process outside the SAS log. That is evidence the process model a Tier 2
+  kernel needs already exists inside Viya.
+
+### Probes these routes need
+
+All of these run code, so each is described to the developer and approved
+first.
+
+| # | Question | Kind | Feeds |
+|---|---|---|---|
+| P16 | As an ordinary user, through swat and then the CAS REST API: does `loadActionSet("gateway")` succeed? Does `gateway.runLang` run a trivial Python snippet? Where do its `print()` output and an unhandled exception appear in the action's response? How long does a call take, and does `return_result` come back typed? | Runs code (CAS action) | This section; possible second backend |
+| P17 | Does a `createJobCommandBatch` job on `default-cmd` find `python` on its path? Which interpreter and packages does it see? Where does its stdout land, and can the job be listed and its output fetched later? | Runs code (batch job) | Part B item 1 |
+| P18 | Can an ordinary user publish a PyMAS module (create it, execute one step, then delete it) through the MAS REST API? What do an exception and `print()` look like in the step's response? | Runs code (create and delete a module) | Part B item 4 |
 
 ---
 
@@ -759,6 +915,16 @@ or changed.
 - Credentials (admin guide):
   https://documentation.sas.com/api/collections/sasadmincdc/v_058/docsets/calcredentials/content/calcredentials.pdf
 - Catalog: https://developer.sas.com/rest-apis/catalog/docs/overview
+- CAS Gateway action set details:
+  https://go.documentation.sas.com/doc/en/pgmsascdc/v_079/caspg/p1l6rncqa8tu8jn1pd05x8r1nwop.htm
+- SAS Viya Platform: Integration with External Languages (contents):
+  https://documentation.sas.com/doc/en/dplyexternlang/latest/titlepage.htm
+- Python in Intelligent Decisioning (PyMAS):
+  https://communities.sas.com/t5/SAS-Communities-Library/How-to-Use-Python-Code-in-SAS-Intelligent-Decisioning/ta-p/853591
+- PROC GATEWAY and the CAS Gateway action (PharmaSUG 2025):
+  https://pharmasug.org/proceedings/2025/AP/PharmaSUG-2025-AP-141.pdf
+- Batch plug-in (programs, open-source programs and commands):
+  https://documentation.sas.com/api/collections/pgmsascdc/v_062/docsets/gsub/content/gsub.pdf
 - SAS Configurator for Open Source:
   https://communities.sas.com/t5/SAS-Communities-Library/Using-the-SAS-Configurator-for-Open-Source-to-Build-Python-and-R/ta-p/842310
 

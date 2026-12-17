@@ -569,7 +569,8 @@ extension).
 - [x] **Verify, 2026-12-17, on the final code (after the review fixes):**
       `npm run verify` green on a clean `out/`: 2,555 unit passing,
       coverage 97.03/96.49/96.54/97.03 (lines/branches/functions/statements).
-- [ ] Merged.
+- [x] Merged: [PR #296](https://github.com/Shai-Alit/sas-py-vscode/pull/296),
+      squash `366ffbb`, 2026-12-17.
 
 ---
 

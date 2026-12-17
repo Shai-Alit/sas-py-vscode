@@ -318,19 +318,19 @@ day PR #291 (`5aadf86`) took the dev-tooling Dependabot group and
 `@vscode/vsce` 4, with the lockfile regenerated so Node 22's npm can
 install it (ADR-0005 amended). Both ship in the next release.
 
-**In progress: a failed `sd2df` shows its own error, 2026-12-17.** On
-branch `feat/sd2df-error-in-log`. The probes (Findings 16.9–16.12) found
+**Merged, 2026-12-17: a failed `sd2df` shows its own error.**
+[PR #296](https://github.com/Shai-Alit/sas-py-vscode/pull/296), squash
+`366ffbb`. The probes (Findings 16.9–16.12) found
 `sas2py`'s own switch, so instead of printing `sas2py.log` every run calls
 `SAS.hideLOG(False)` in a step that also does the run's restart
 ([ADR-0052](docs/adr/0052-every-run-shows-the-data-transfer-log.md),
-Sean's choice). The adversarial review is done and folded in, manual
-items 16.28–16.32 pass, and `npm run verify` is green (2,555 unit). Next:
-the PR, then mark it merged. Record in
+Sean's choice). Manual items 16.28–16.32 pass. It ships in 1.0.0. Record
+in
 `docs/phases/phase-16.md`'s "a failed `sd2df` shows its own error"
 Runbook entry.
 
-**`v1.0.0` is being prepared (Sean's call, 2026-12-17), paused for the
-slice above.** SAS's own extension may take over some of these features,
+**`v1.0.0` is being prepared (Sean's call, 2026-12-17), resumed now that
+the slice above has merged.** SAS's own extension may take over some of these features,
 but that will take years. Until then this is the main Python development
 extension for Viya, and the place where improvements for the SAS extension
 are tried first. The decision and the audit against the 1.0 criteria are
@@ -380,7 +380,7 @@ To finish:
 5. Docs checks, then the adversarial review of the release branch, then
    release checklist D4–D8.
 
-Whether 1.0.0 waits for the `sd2df` error slice is Sean's call.
+1.0.0 waited for the `sd2df` error slice (Sean's call); it ships in it.
 
 **Also open, 2026-12-17:**
 

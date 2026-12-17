@@ -305,8 +305,8 @@ finished its extension validation the same day, with no issues found, and
 0.1.10 is available there. `main` is bumped to `0.1.11-dev` with a fresh
 `[Unreleased]` section (D8,
 [PR #289](https://github.com/Shai-Alit/sas-py-vscode/pull/289), squash
-`809520f`). The post-publish manual pass (D7) is Sean's to run. Nothing is
-planned next.
+`809520f`). The post-publish manual pass (D7) is Sean's to run. What came
+next is below.
 
 **Post-release fix merged, 2026-12-17: a failed `SAS.sd2df` silenced the
 session.** Found during the 1.0 audit (manual item 7.39). `sd2df` left
@@ -321,7 +321,54 @@ install it (ADR-0005 amended). Both ship in the next release.
 **Next: show a failed `sd2df`'s own error, planned 2026-12-17.** The run
 in which `sd2df` fails still hides its traceback in `sas2py.log`. The plan
 and the four probes it needs first are in `docs/phases/phase-16.md`'s
-"Next slice (planned)" Runbook entry. No code yet.
+"Next slice (planned)" Runbook entry (PR #293, `76d4768`). No code yet.
+Start with the four probes on `verde`; each runs code in a compute
+session, so describe it and get Sean's approval first. Then settle the
+entry's two open design questions with Sean, build it on a `feat/`
+branch, and give it the adversarial review and manual items before any
+PR.
+
+**`v1.0.0` is being prepared (Sean's call, 2026-12-17), paused for the
+slice above.** The 1.0 audit against `PRODUCTION_PLAN.md` §8 found every
+criterion held except two unrun manual rows. The prep is uncommitted, in
+this clone only: local branch `release/v1.0.0` (at `a50f931`) and
+`git stash` entry "release/v1.0.0 prep (uncommitted)". It holds:
+
+- the version bump to `1.0.0`, with `"preview": true` removed;
+- the CHANGELOG `1.0.0` entry and its semver preamble;
+- the README status banner and the feature-request template wording;
+- release checklist D2;
+- a `docs/variables.md` paragraph;
+- the §8 amendment ("1.0 ships after all") and the STATUS paragraphs;
+- the corrected `docs/data-access.md` example and its new "Trying it
+  without a database" DuckDB walkthrough;
+- the rewritten manual item 7.39.
+
+To finish:
+
+1. Rebase the branch onto `main` and apply the stash. Expect conflicts in
+   `CHANGELOG.md` and `STATUS.md`.
+2. Sean reruns 7.39 on a fresh session (Disconnect first), from that
+   walkthrough. Expect `DATE '2026-01-01'` in the log and 251 rows both
+   ways.
+3. 8.25: Sean runs it, or it gets a dated "not independently reachable"
+   note.
+4. Replace the literal `MANUAL_TESTS_PENDING` at the end of the §8
+   amendment with the outcome.
+5. Docs checks, then the adversarial review of the release branch, then
+   release checklist D4–D8.
+
+Whether 1.0.0 waits for the `sd2df` error slice is Sean's call.
+
+**Also open, 2026-12-17:**
+
+- Five moderate Dependabot alerts on `main`, all in dev-only packages:
+  two in `glob`, two in `minimatch`, one in `css-what`. Nothing that ships
+  is affected; not yet triaged.
+- Dependabot PR #270 (msw 3) is held for Sean's decision. msw 3 is
+  ESM-only, so the CommonJS test helpers fail TS1479, and its
+  `onUnhandledRequest` option is gone. The choice is a separate
+  migration, or ignoring the major.
 
 ## Phase 5→6 housekeeping — done 2026-09-09
 

@@ -898,7 +898,7 @@ inserted ahead of it) (`docs/phases/phase-12.md`), added at the Phase
   merged (12k, 12e, 12r). Phase 13's go in
   [`docs/phases/phase-13.md`](docs/phases/phase-13.md).
 
-No new GitHub issues are being filed while the project is pre-release /
+**Superseded 2026-12-17 (note below).** No new GitHub issues are being filed while the project is pre-release /
 invite-only — tracked work lives in the phase files and as `fix/` PRs. Revisit
 issue tracking once past "preview". That revisit was a named 1.0 gate
 (`PRODUCTION_PLAN.md` §8).

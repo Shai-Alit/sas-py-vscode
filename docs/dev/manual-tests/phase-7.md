@@ -362,7 +362,7 @@ below, and `phase-7.md`'s 7d Runbook entry for the root cause.
   **(2026-12-17)** Until this date the docs example used `external_db` (not
   a valid libref, which is at most eight characters) and compared the date
   with a string, which fails when the view is read; both fixed in the
-  v1.0.0 release PR. The example ran under `PROC PYTHON` on verde through
+  1.0 decision-record PR (#294), on `main` ahead of the release. The example ran under `PROC PYTHON` on verde through
   the SAS Viya MCP server the same day: 251 of 500 rows, filter pushed to
   DuckDB. `SAS.sd2df` writes its read's log to a separate file
   (`proc printto`), so the trace is taken from a count in SAS instead.

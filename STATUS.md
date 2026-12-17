@@ -193,7 +193,7 @@ full slice-by-slice narrative that used to live here has moved to
 [`docs/status-archive.md`](docs/status-archive.md), per this file's own
 archival rule.
 
-**There will be no v1.0, and nothing is planned after Phase 13 (Sean's
+**Superseded 2026-12-17: 1.0 ships after all (below).** **There will be no v1.0, and nothing is planned after Phase 13 (Sean's
 call, 2026-10-02).** SAS is folding these features into its official SAS VS
 Code extension, so this project stays in preview
 (`PRODUCTION_PLAN.md` §8's 2026-10-02 amendment). F1's Phase 14 and Phase
@@ -329,32 +329,53 @@ branch, and give it the adversarial review and manual items before any
 PR.
 
 **`v1.0.0` is being prepared (Sean's call, 2026-12-17), paused for the
-slice above.** The 1.0 audit against `PRODUCTION_PLAN.md` §8 found every
-criterion held except two unrun manual rows. The prep is uncommitted, in
-this clone only: local branch `release/v1.0.0` (at `a50f931`) and
-`git stash` entry "release/v1.0.0 prep (uncommitted)". It holds:
+slice above.** SAS's own extension may take over some of these features,
+but that will take years. Until then this is the main Python development
+extension for Viya, and the place where improvements for the SAS extension
+are tried first. The decision and the audit against the 1.0 criteria are
+`PRODUCTION_PLAN.md` §8's 2026-12-17 amendment: every criterion held
+except two unrun manual rows. Already on `main`:
 
-- the version bump to `1.0.0`, with `"preview": true` removed;
-- the CHANGELOG `1.0.0` entry and its semver preamble;
-- the README status banner and the feature-request template wording;
-- release checklist D2;
-- a `docs/variables.md` paragraph;
-- the §8 amendment ("1.0 ships after all") and the STATUS paragraphs;
-- the corrected `docs/data-access.md` example and its new "Trying it
-  without a database" DuckDB walkthrough;
-- the rewritten manual item 7.39.
+- that amendment;
+- the corrected `docs/data-access.md` example and its "Trying it without
+  a database" DuckDB walkthrough;
+- the rewritten manual item 7.39;
+- the `docs/variables.md` paragraph for the Phase 14 loose end users meet.
+
+The release branch, still to be cut from `main`, carries only the edits
+that must not land before the release:
+
+- **`package.json`:** `version` becomes `1.0.0`, and `"preview": true` is
+  removed.
+- **`CHANGELOG.md`:** the preamble's "Until `1.0.0`…" sentence becomes the
+  semver promise. A breaking change to a command, a setting or a saved
+  connection profile comes only in a new major version, with a migration
+  note. `[Unreleased]` becomes `## [1.0.0] - <date>`, with a **Changed**
+  entry saying it is out of preview and that 1.0.0 adds that promise and
+  nothing else. It carries the `sd2df` fixes already under
+  `[Unreleased]`.
+- **`README.md`:** the "Status: preview" banner becomes "Status: 1.0,
+  maintained", with the same promise.
+- **`.github/ISSUE_TEMPLATE/feature_request.yml`:** "the phase order after
+  v0.1.0 is driven by demand" becomes "what gets built next is driven by
+  demand".
+- **`docs/release-checklist.md` D2:** pick the version by semver; preview
+  came out with 1.0.0 and stays out.
+
+A draft of exactly these sits in this clone's `git stash` ("release/v1.0.0
+prep (uncommitted)") as a convenience. This list is the record.
 
 To finish:
 
-1. Rebase the branch onto `main` and apply the stash. Expect conflicts in
-   `CHANGELOG.md` and `STATUS.md`.
+1. Cut `release/v1.0.0` from `main` (a stale local branch of that name,
+   at `a50f931`, holds nothing; delete it first) and make the edits above.
 2. Sean reruns 7.39 on a fresh session (Disconnect first), from that
    walkthrough. Expect `DATE '2026-01-01'` in the log and 251 rows both
    ways.
 3. 8.25: Sean runs it, or it gets a dated "not independently reachable"
    note.
-4. Replace the literal `MANUAL_TESTS_PENDING` at the end of the §8
-   amendment with the outcome.
+4. Tick both rows in their manual-test files and add their outcome to
+   the §8 amendment's last sentence.
 5. Docs checks, then the adversarial review of the release branch, then
    release checklist D4–D8.
 
@@ -851,7 +872,8 @@ inserted ahead of it) (`docs/phases/phase-12.md`), added at the Phase
   2026-09-24 as Phase 13 slice 13d** (backlog sweep).
 
 - **Phase 14 loose ends — carried forward unscheduled, 2026-12-07
-  (Sean's call at the Phase 14 housekeeping).** None has a phase; each is
+  (Sean's call at the Phase 14 housekeeping); reclassified as known
+  limitations 2026-12-17 for 1.0.** None has a phase; each is
   recorded in [`docs/phases/phase-14.md`](docs/phases/phase-14.md).
   - *Queue inspections in the backend* (14c-ii follow-up). Two viewers
     on one session, or a double-click while a page loads, meet `busy`

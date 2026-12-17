@@ -44,8 +44,8 @@ engine instead of pulling the whole table into Python first:
 SAS.submit("""
 proc sql;
   create view work.recent_orders as
-    select * from external_db.orders
-    where order_date >= '2026-01-01';
+    select * from mydb.orders
+    where order_date >= '01JAN2026'd;
 quit;
 """)
 orders_df = SAS.sd2df("work.recent_orders")
@@ -53,10 +53,75 @@ orders_df = SAS.sd2df("work.recent_orders")
 
 `SAS.submit` runs arbitrary SAS code — including `PROC SQL` — in the same
 session. This example creates a view with the filter already applied, then
-reads only that view.
+reads only that view. `mydb` stands for a library your site assigns through
+a SAS/ACCESS engine; a libref is at most eight characters. A database date
+column reads as a SAS date, so compare it with a SAS date literal
+(`'01JAN2026'd`), not a string: SAS/ACCESS turns the literal into the
+database's own before the filter is sent.
 
 The `viya-read`, `viya-write` and `viya-sql-read` [snippets](snippets.md)
 insert each of these patterns with placeholders to fill in.
+
+### Trying it without a database
+
+If your site licenses SAS/ACCESS Interface to DuckDB, you can try the pattern
+with no database server and no credentials. DuckDB runs inside the SAS
+session, and its database is a file in your `WORK` folder that goes away with
+the session. This builds a 500-row `mydb.orders` table, runs the example
+above against it, and checks that `SAS.sd2df` returned exactly the rows the
+filter keeps:
+
+```python
+# 1. A database table behind a SAS/ACCESS libref.
+SAS.submit("""
+%let dbfile=%sysfunc(pathname(work))/orders.duckdb;
+libname mydb duckdb database="&dbfile";
+
+data mydb.orders;
+  call streaminit(739);
+  do order_id = 1 to 500;
+    order_date = intnx('day', '01JUL2025'd, floor(rand('uniform')*365));
+    amount = round(rand('uniform')*1000, 0.01);
+    output;
+  end;
+  format order_date date9.;
+run;
+
+proc sql noprint;
+  select count(*) into :expected trimmed from mydb.orders
+    where order_date >= '01JAN2026'd;
+quit;
+""")
+
+# 2. The example above, plus a count through the view with sastrace on.
+#    The trace writes the SQL sent to DuckDB to the SAS log, so you can see
+#    the filter reach the engine as DATE '2026-01-01'. It is taken from the
+#    count because SAS.sd2df writes its own read's log to a separate file.
+SAS.submit("""
+proc sql;
+  create view work.recent_orders as
+    select * from mydb.orders
+    where order_date >= '01JAN2026'd;
+quit;
+options sastrace=',,,d' sastraceloc=saslog nostsuffix;
+proc sql noprint;
+  select count(*) into :viewrows trimmed from work.recent_orders;
+quit;
+options sastrace=off;
+""")
+orders_df = SAS.sd2df("work.recent_orders")
+
+# 3. Only the filtered rows came back.
+expected = int(SAS.symget("expected"))
+print(f"sd2df returned {len(orders_df)} rows; SAS counts {expected}")
+assert len(orders_df) == expected
+print(orders_df.head())
+
+# 4. Clean up.
+SAS.submit("proc sql; drop view work.recent_orders; quit; libname mydb clear;")
+```
+
+With the seed above, 251 of the 500 rows are on or after 1 January 2026.
 
 ## Dragging a table from the tree
 

@@ -34,7 +34,7 @@ other needs a real deployment. See [testing.md](testing.md).
 Nothing in this dependency tree is allowed to run code at install time. The
 policy is the `allowScripts` field in `package.json`, and every package that can
 run a script — `@vscode/vsce-sign`, `esbuild` (at two versions), `fsevents`,
-`keytar`, `msw` — is denied. The reasoning is
+`msw` — is denied. The reasoning is
 [ADR-0005](../adr/0005-supply-chain-policy.md); the short version is that this is
 the cheapest supply-chain attack there is, and denying them was proven harmless
 by running the real build, test, docs and package commands against a clean

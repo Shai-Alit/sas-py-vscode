@@ -27,6 +27,11 @@
   `scripts/check-licenses.mjs` checks every package against
   `scripts/license-allowlist.json` in the same `supply-chain` job. See
   "Licences" under Decision and the Consequences amendment.
+- **Amended 2026-12-17 (`chore/deps-2026-12`):** `@vscode/vsce` 4 no longer
+  depends on `keytar`, or on the secretlint packages behind the WTFPL and
+  CC-BY-3.0 licence exceptions. `keytar` leaves `allowScripts` and both
+  exceptions leave the licence list. The policy is unchanged; see the
+  amendments under Decision.
 
 ## Context
 
@@ -129,6 +134,10 @@ and `msw`. `.npmrc` sets `strict-allow-scripts=true`, which turns npm's "install
 scripts were blocked" warning into `ESTRICTALLOWSCRIPTS` and a non-zero exit, so
 a new dependency that wants to run code at install time fails the build until
 somebody approves or denies it deliberately.
+
+> **Amended 2026-12-17.** Five entries across four names now: `keytar` left the
+> tree with `@vscode/vsce` 4, which dropped it, and its `allowScripts` denial
+> went with it. The test below caught the stale entry, as it was written to.
 
 The list is checked rather than trusted. `test/unit/audit-gate.test.ts` reads
 `package-lock.json` and fails if any package marked `hasInstallScript` has no
@@ -244,6 +253,11 @@ never reaches a bundle. The 2026-09-29 list holds 18 of them, all tooling:
 (five Artistic-2.0, one WTFPL, one CC-BY-3.0). A new bundled dependency under a copyleft
 licence therefore fails the pull request that adds it, instead of passing
 because the same licence was once accepted for a build tool.
+
+> **Amended 2026-12-17.** `@vscode/vsce` 4 dropped two of the secretlint
+> packages: the WTFPL and CC-BY-3.0 exceptions matched nothing, failed as
+> stale, and were removed. The list holds 17 now, `argparse` (PSF-2.0)
+> among them.
 
 An exception is keyed on the package **and** its licence string. A package
 that changes licence falls out of its exception and fails as unreviewed, and

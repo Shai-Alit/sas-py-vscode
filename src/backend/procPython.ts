@@ -95,7 +95,7 @@
  * apart from the ADR-0019 candidates. Only `execute()` is wrapped: `reset()`
  * and `probeRuntime()` run no user code and write nothing to show.
  *
- * ## Every job starts by switching syntax-check mode off (ADR-0039, 12k)
+ * ## Every job starts by switching syntax-check mode off and putting the log back (ADR-0039, 12k)
  *
  * A compute session starts with `SYNTAXCHECK`, so one SAS step error (a
  * `SAS.submit()` writing to an unassigned libref, say) sets `OBS=0` and puts
@@ -103,10 +103,17 @@
  * `SYSCC=3` and no Python runs at all, and that includes `reset()`'s own
  * restart (B12.1, Findings 12.5 and 12.19). So every job this backend
  * submits, `execute()`, `reset()` and `probeRuntime()` alike, begins with
- * {@link SYNTAX_CHECK_RECOVERY}. On a healthy session it stops the next error
+ * {@link SESSION_RECOVERY}. On a healthy session it stops the next error
  * from poisoning anything; on a poisoned one it recovers within the same job.
  * Like the ODS wrapper, these are extra statements in the job's code array,
  * and `Program.bytes` is untouched (ADR-0014).
+ *
+ * The same prefix then puts the SAS log back (ADR-0039 amendment,
+ * Finding 16.7). `SAS.sd2df` redirects the log with `proc printto` while it
+ * reads, and one that fails, on a view over an unassigned library say,
+ * never restores it. Every later job then writes its whole log into that
+ * file: the job ends `completed` with an empty log, so a run shows only
+ * "Finished." and the Variables view finds no snapshot.
  *
  * ## Every run turns SAS notes off while it runs (ADR-0043, 13n)
  *
@@ -116,7 +123,7 @@
  * showed nothing but "Finished with an error." (Finding 13.1). With
  * `NONOTES` in effect the same lines arrive `normal` (Finding 13.2). So
  * `execute()`'s job saves the session's `NOTES` setting and turns notes off
- * after {@link SYNTAX_CHECK_RECOVERY}, and puts the saved setting back as its
+ * after {@link SESSION_RECOVERY}, and puts the saved setting back as its
  * last statement: {@link QUIET_NOTES_BEFORE} and {@link QUIET_NOTES_AFTER}.
  * The filter still trusts the type; nothing here reads the text. Like the
  * ODS wrapper, only `execute()` is wrapped, and `Program.bytes` is untouched
@@ -332,7 +339,7 @@ export const RESTART_STATEMENT = "proc python restart;";
 
 /**
  * The statements at the front of every job this backend submits (ADR-0039),
- * as Finding 12.19 probed them.
+ * as Findings 12.19 and 16.7 probed them.
  *
  * - `nosyntaxcheck` is the half that matters. Once it is set, a step error
  *   still fails its own job (`SYSCC=1012`) but no longer sets `OBS=0`, and on
@@ -341,12 +348,20 @@ export const RESTART_STATEMENT = "proc python restart;";
  * - `nosyntaxcheck` does not undo an `OBS=0` that SAS has already set, and a
  *   `SAS.submit()` DATA step would then read no rows. The `%if` puts `OBS`
  *   back only when it is `0`, so a user's own `options obs=5;` survives.
+ * - `proc printto; run;` sends the log back to its default, which undoes a
+ *   redirect a failed `SAS.sd2df` left behind (Finding 16.7); with no
+ *   redirect in place, PRINTTO with no options has nothing to undo. It
+ *   comes after the two option lines because it is a step, and a session
+ *   still in syntax-check mode would skip it. Their echoes go into the
+ *   file it is about to close, which costs nothing: they are filtered.
  *
- * Both lines arrive in the log typed `source`, which `logFilter.ts` drops.
+ * Every echo arrives typed `source` and PRINTTO's `PROCEDURE PRINTTO used`
+ * lines `note`, and `logFilter.ts` drops both.
  */
-export const SYNTAX_CHECK_RECOVERY: readonly string[] = [
+export const SESSION_RECOVERY: readonly string[] = [
   "options nosyntaxcheck;",
   "%if %sysfunc(getoption(obs))=0 %then %do; options obs=max; %end;",
+  "proc printto; run;",
 ];
 
 /** The fileref the profile's Python startup snippet is uploaded to
@@ -434,7 +449,7 @@ const NOTES_SETTING_NAME = "PYVIYA_NOTES";
 
 /**
  * The statements that turn SAS notes off for a run (ADR-0043), right after
- * {@link SYNTAX_CHECK_RECOVERY}. `getoption(notes)` returns `NOTES` or
+ * {@link SESSION_RECOVERY}. `getoption(notes)` returns `NOTES` or
  * `NONOTES`, so a session a profile's `sasOptions` set to `NONOTES` keeps
  * that setting (Finding 13.2).
  */
@@ -1068,9 +1083,9 @@ export class ProcPythonBackend implements ExecutionBackend {
         this.client,
         this.session,
         startup === undefined
-          ? [...SYNTAX_CHECK_RECOVERY, RESTART_STATEMENT, "run;"]
+          ? [...SESSION_RECOVERY, RESTART_STATEMENT, "run;"]
           : [
-              ...SYNTAX_CHECK_RECOVERY,
+              ...SESSION_RECOVERY,
               `proc python restart infile=${STARTUP_FILEREF_NAME};`,
               "run;",
               ...STARTUP_RESULT_CAPTURE,
@@ -1193,7 +1208,7 @@ export class ProcPythonBackend implements ExecutionBackend {
         // `runProgram`'s own does (ADR-0014 amendment, finding 70) — without
         // it, the file this probe writes is never flushed. The recovery
         // prefix runs first for the same reason `reset()`'s does.
-        [...SYNTAX_CHECK_RECOVERY, ...environmentProbeStatements(), "run;"],
+        [...SESSION_RECOVERY, ...environmentProbeStatements(), "run;"],
         { signal: controller.signal },
       );
       if (!job.ok) {
@@ -1388,7 +1403,7 @@ export class ProcPythonBackend implements ExecutionBackend {
       const created = await createJob(
         this.client,
         this.session,
-        [...SYNTAX_CHECK_RECOVERY, ...INSPECT_STEP],
+        [...SESSION_RECOVERY, ...INSPECT_STEP],
         {
           signal: controller.signal,
           variables: { [INSPECT_REQUEST_NAME]: encoded },
@@ -1725,7 +1740,7 @@ export class ProcPythonBackend implements ExecutionBackend {
         this.client,
         this.session,
         [
-          ...SYNTAX_CHECK_RECOVERY,
+          ...SESSION_RECOVERY,
           ...QUIET_NOTES_BEFORE,
           ...ODS_WRAPPER_BEFORE,
           ...startupStep,

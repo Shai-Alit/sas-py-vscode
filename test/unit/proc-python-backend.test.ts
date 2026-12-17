@@ -29,7 +29,7 @@ import {
   STARTUP_FILEREF_NAME,
   STARTUP_RESULT_CAPTURE,
   type SubmissionGuard,
-  SYNTAX_CHECK_RECOVERY,
+  SESSION_RECOVERY,
 } from "../../src/backend/procPython";
 import { DATAFRAME_GRID_MIME } from "../../src/backend/dataFrameGrid";
 import {
@@ -928,14 +928,14 @@ describe("ProcPythonBackend", () => {
       // ADR-0038: the ODS wrapper surrounds both, close-first. ADR-0039: the
       // syntax-check recovery prefix comes before everything. ADR-0043:
       // notes are off from just after that prefix to the very end.
-      const prefix = SYNTAX_CHECK_RECOVERY.length;
+      const prefix = SESSION_RECOVERY.length;
       const quiet = prefix + QUIET_NOTES_BEFORE.length;
       const wrapped = quiet + ODS_WRAPPER_BEFORE.length;
       assert.equal(
         code.length,
         wrapped + 2 + ODS_WRAPPER_AFTER.length + QUIET_NOTES_AFTER.length,
       );
-      assert.deepEqual(code.slice(0, prefix), [...SYNTAX_CHECK_RECOVERY]);
+      assert.deepEqual(code.slice(0, prefix), [...SESSION_RECOVERY]);
       assert.deepEqual(code.slice(prefix, quiet), [...QUIET_NOTES_BEFORE]);
       assert.deepEqual(code.slice(quiet, wrapped), [...ODS_WRAPPER_BEFORE]);
       assert.ok(code[wrapped]?.startsWith("proc python infile="));
@@ -971,11 +971,41 @@ describe("ProcPythonBackend", () => {
       const code = (submitted.body as { code: string[] }).code;
       assert.ok(
         code[
-          SYNTAX_CHECK_RECOVERY.length +
+          SESSION_RECOVERY.length +
             QUIET_NOTES_BEFORE.length +
             ODS_WRAPPER_BEFORE.length
         ]?.startsWith("proc python restart infile="),
       );
+    });
+
+    it("puts the SAS log back right after leaving syntax-check mode (Finding 16.7)", async () => {
+      // A failed `SAS.sd2df` leaves `proc printto` pointing the log at a
+      // file, and every later job's log is then empty. The reset is a step,
+      // so it has to follow `options nosyntaxcheck;` (a session still in
+      // syntax-check mode would skip it) and precede everything else.
+      const { client, requests } = router({ syscc: "0" });
+      const backend = new ProcPythonBackend(
+        client,
+        session(),
+        dialect(),
+        guard(),
+      );
+      await backend.connect();
+      const accepted = accept(
+        await backend.execute(fakeProgram(), { freshNamespace: false }),
+      );
+      await accepted.done;
+
+      const submitted = requests.find(
+        (request) => request.link.rel === "execute",
+      );
+      assert.ok(submitted !== undefined, "no job was ever submitted");
+      const code = (submitted.body as { code: string[] }).code;
+      assert.deepEqual(code.slice(0, 3), [
+        "options nosyntaxcheck;",
+        "%if %sysfunc(getoption(obs))=0 %then %do; options obs=max; %end;",
+        "proc printto; run;",
+      ]);
     });
 
     it("drops note and source lines but keeps everything else", async () => {
@@ -2547,10 +2577,12 @@ describe("ProcPythonBackend", () => {
       // ADR-0014 amendment, finding 70: `reset()`'s own step needs the same
       // trailing `run;` `runProgram`'s does, for the same reason. ADR-0039,
       // Finding 12.19: the recovery prefix is what lets a restart succeed on
-      // a session a failed SAS step left in syntax-check mode.
+      // a session a failed SAS step left in syntax-check mode. Finding 16.7:
+      // its last line puts back a log a failed `sd2df` left redirected.
       assert.deepEqual(code, [
         "options nosyntaxcheck;",
         "%if %sysfunc(getoption(obs))=0 %then %do; options obs=max; %end;",
+        "proc printto; run;",
         "proc python restart;",
         "run;",
       ]);
@@ -3188,7 +3220,7 @@ describe("ProcPythonBackend", () => {
       assert.equal(deletedNames.length, 0);
     });
 
-    it("submits the wrapper's SAS text exactly as Findings 12.16, 12.17 and 13.2 probed it", async () => {
+    it("submits the wrapper's SAS text exactly as Findings 12.16, 12.17, 13.2 and 16.7 probed it", async () => {
       // Pinned as literals, not read back from the exported constants, so a
       // typo in the SAS text itself fails here instead of being mirrored.
       const { client, requests } = router({ syscc: "0" });
@@ -3208,9 +3240,10 @@ describe("ProcPythonBackend", () => {
         (request) => request.link.rel === "execute",
       );
       const code = (submitted?.body as { code: string[] }).code;
-      assert.deepEqual(code.slice(0, 9), [
+      assert.deepEqual(code.slice(0, 10), [
         "options nosyntaxcheck;",
         "%if %sysfunc(getoption(obs))=0 %then %do; options obs=max; %end;",
+        "proc printto; run;",
         "%let PYVIYA_NOTES=%sysfunc(getoption(notes));",
         "options nonotes;",
         "ods listing gpath=%sysfunc(quote(%sysfunc(pathname(work))));",
@@ -3219,8 +3252,8 @@ describe("ProcPythonBackend", () => {
         "ods graphics on / outputfmt=png;",
         "ods html5(id=vscode) body='pyviya_ods.htm' options(bitmap_mode='inline' svg_mode='inline');",
       ]);
-      assert.match(code[9] ?? "", /^proc python infile=PY\d{6};$/);
-      assert.deepEqual(code.slice(10), [
+      assert.match(code[10] ?? "", /^proc python infile=PY\d{6};$/);
+      assert.deepEqual(code.slice(11), [
         "run;",
         "ods html5(id=vscode) close;",
         "options &PYVIYA_NOTES;",
@@ -3447,7 +3480,7 @@ describe("ProcPythonBackend", () => {
       );
       const code = (submitted?.body as { code: string[] }).code;
       assert.deepEqual(code, [
-        ...SYNTAX_CHECK_RECOVERY,
+        ...SESSION_RECOVERY,
         ...environmentProbeStatements(),
         "run;",
       ]);
@@ -3678,11 +3711,11 @@ describe("ProcPythonBackend: the Python startup snippet (ADR-0041)", () => {
     assert.ok(settled.ok);
     const [code] = jobCodes(requests);
     const wrapped =
-      SYNTAX_CHECK_RECOVERY.length +
+      SESSION_RECOVERY.length +
       QUIET_NOTES_BEFORE.length +
       ODS_WRAPPER_BEFORE.length;
     assert.deepEqual(code?.slice(0, wrapped), [
-      ...SYNTAX_CHECK_RECOVERY,
+      ...SESSION_RECOVERY,
       ...QUIET_NOTES_BEFORE,
       ...ODS_WRAPPER_BEFORE,
     ]);
@@ -4085,7 +4118,7 @@ describe("ProcPythonBackend: the Python startup snippet (ADR-0041)", () => {
       assert.ok(result.ok);
       assert.equal(startupAssigns(requests), 1);
       assert.deepEqual(jobCodes(requests)[0], [
-        ...SYNTAX_CHECK_RECOVERY,
+        ...SESSION_RECOVERY,
         `proc python restart infile=${STARTUP_FILEREF_NAME};`,
         "run;",
         ...STARTUP_RESULT_CAPTURE,
@@ -4289,7 +4322,7 @@ describe("ProcPythonBackend: a notebook cell displays its result (ADR-0046)", ()
 
     const [code] = jobCodes(requests);
     assert.deepEqual(code, [
-      ...SYNTAX_CHECK_RECOVERY,
+      ...SESSION_RECOVERY,
       ...QUIET_NOTES_BEFORE,
       ...ODS_WRAPPER_BEFORE,
       "%let PYVIYA_GRID_ROWS=0;",
@@ -5510,8 +5543,8 @@ describe("ProcPythonBackend: inspecting a variable (14c-ii, 14c-iii's transport)
     assert.notEqual(two.id, one.id);
 
     assert.deepEqual(jobCodes(requests), [
-      [...SYNTAX_CHECK_RECOVERY, ...INSPECT_STEP],
-      [...SYNTAX_CHECK_RECOVERY, ...INSPECT_STEP],
+      [...SESSION_RECOVERY, ...INSPECT_STEP],
+      [...SESSION_RECOVERY, ...INSPECT_STEP],
     ]);
     // Finding 14.17: the end is a long poll on the job's state, sent with
     // the create response's ETag; the log is never read on success.

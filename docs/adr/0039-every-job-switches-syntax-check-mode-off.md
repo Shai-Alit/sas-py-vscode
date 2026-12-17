@@ -13,6 +13,11 @@
 - **Executed in:** Phase 12 slice 12k (fixes B12.1)
 - **Evidence:** [`docs/phases/phase-12.md`](../phases/phase-12.md), Findings
   12.5 and 12.19
+- **Amended 2026-12-17 (`fix/sd2df-log-redirect`):** the prefix gains a
+  third line, `proc printto; run;`, which puts back a SAS log that a failed
+  `SAS.sd2df` left redirected (Finding 16.7 in
+  [`docs/phases/phase-16.md`](../phases/phase-16.md)). The constant is now
+  `SESSION_RECOVERY`. See the amendments under Decision and Consequences.
 
 ## Context
 
@@ -55,6 +60,28 @@ statement, the restart, or the environment probe.
 Both lines arrive in the log typed `source`, which `logFilter.ts` already
 drops. Adding them costs no extra request and no measurable job time.
 
+> **Amended 2026-12-17.** The same session-level poisoning has a second
+> form. `SAS.sd2df` points the log at `sas2py.log` in WORK with
+> `proc printto` while it reads, and when its read fails it raises before
+> pointing it back. Every later job then writes its whole log into that
+> file and ends `completed` with an empty log, so a run shows only
+> "Finished." (Finding 16.7). The prefix, now `SESSION_RECOVERY`, ends
+> with
+>
+> ```sas
+> proc printto; run;
+> ```
+>
+> which sends the log back to its default; with no redirect in place it
+> has nothing to undo. It comes after the two option lines because it is
+> a step, and a session still in syntax-check mode would skip it. The two
+> lines' echoes go into the file it closes, which costs nothing since the
+> filter drops them. Its own echo is typed `source` (as `sd2df`'s
+> `proc printto` echo was in Finding 16.8's log) and its
+> `PROCEDURE PRINTTO used` lines `note`, as every step's timing lines are
+> (Finding 47), and the filter drops both. The interpreter's state is
+> untouched.
+
 ## Why this does not break ADR-0014
 
 The lines are SAS statements in the job's code array, the same kind of
@@ -94,3 +121,9 @@ still fail until the user thought to reset. Not taken.
   deployment, where open-code `%if` ran as expected. A release that
   rejected it would log an error in every job, so manual testing on a new
   release would show it at once.
+- **Amended 2026-12-17. A user's own `proc printto` redirect does not
+  survive a job boundary.** It is undone at the start of the next job, as
+  `SYNTAXCHECK` and `OBS=0` are. A redirect left in place would hide every
+  later run's output from this extension, so nothing is lost by it. The
+  run in which `sd2df` fails still loses its own traceback to the file;
+  `docs/troubleshooting.md` shows how to print it.

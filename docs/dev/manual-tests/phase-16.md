@@ -239,3 +239,27 @@ you made `big_upload`.
       the `big_upload` folder it made onto the server folder's `p16d`. The
       modal asks _Upload 501 files to "p16d"?_. Click **Cancel**: nothing
       is created, and no message follows.
+
+## Post-release fix — a failed `sd2df` no longer silences the session
+
+### Items
+
+- [x] **16.26** **The run after a failed `sd2df` shows its output.** On a
+      fresh session, Run File on a file holding
+
+      ```python
+      SAS.submit("proc sql; create view work.bad as select * from nolib.orders; quit;")
+      df = SAS.sd2df("work.bad")
+      ```
+
+      It ends **Finished with an error.** Its Variables view says the run's
+      variables could not be read (expected; not fixed). Then Run File on a file holding
+      `print("still here")`. **Expect:** `still here` printed, and the
+      Variables view shows this run's variables with no "could not be
+      read" banner. Before the fix the second run showed only
+      **Finished.**
+- [x] **16.27** **The failed run's traceback can be printed.** In the same
+      session, before any other `sd2df`, Run File on the snippet from `docs/troubleshooting.md`'s
+      "Finished with an error after `SAS.sd2df`" entry. **Expect:** the
+      output shows `ERROR: Libref NOLIB is not assigned.` and the
+      `ValueError` traceback from `sd2df`.

@@ -136,6 +136,22 @@ deployment, not assumed — see
 [Running Python](running-python.md#cancelling-a-run) and Probe findings 75–76 in
 [`docs/phases/phase-4.md`](https://github.com/Shai-Alit/sas-py-vscode/blob/main/docs/phases/phase-4.md).
 
+**"Finished with an error" after `SAS.sd2df`, with no traceback.** `sd2df`
+sends the SAS log to a file, `sas2py.log` in your WORK folder, while it
+reads a table. When the read fails it stops without sending the log back,
+so the run's errors and traceback land in that file. A view over a
+library that is not assigned does this, and a column name that is not a
+valid SAS name probably does too. The run's Variables view also shows that
+its variables could not be read. The next run puts the log back by itself.
+To see what went wrong, run this before any other `SAS.sd2df` call, which
+would write to the same file:
+
+```python
+SAS.submit('data _null_; infile "%sysfunc(pathname(work))/sas2py.log"; input; put _infile_; run;')
+```
+
+Look for the `ERROR:` lines and the `Traceback` near the end.
+
 **`ModuleNotFoundError`.** Nine times in ten the package is simply not in the
 deployment's managed Python environment, not a mistake in your code. The
 diagnostic message says as much and points at **Python on Viya: Show

@@ -308,13 +308,15 @@ finished its extension validation the same day, with no issues found, and
 `809520f`). The post-publish manual pass (D7) is Sean's to run. Nothing is
 planned next.
 
-**Post-release fix in progress, 2026-12-17: a failed `SAS.sd2df` silenced
-the session.** Found during the 1.0 audit (manual item 7.39). `sd2df`
-left the SAS log redirected after a failed read, so every later run
-showed only "Finished." (Finding 16.7). Every job now starts with
-`proc printto; run;` (ADR-0039 amended) on `fix/sd2df-log-redirect`.
-Record in `docs/phases/phase-16.md`'s "Post-release fix" Runbook entry.
-The 1.0.0 release waits for it.
+**Post-release fix merged, 2026-12-17: a failed `SAS.sd2df` silenced the
+session.** Found during the 1.0 audit (manual item 7.39). `sd2df` left
+the SAS log redirected after a failed read, so every later run showed
+only "Finished." (Finding 16.7). Every job now puts the log back with
+`proc printto; run;` (ADR-0039 amended): PR #292, `25a3c84`. Record in
+`docs/phases/phase-16.md`'s "Post-release fix" Runbook entry. The same
+day PR #291 (`5aadf86`) took the dev-tooling Dependabot group and
+`@vscode/vsce` 4, with the lockfile regenerated so Node 22's npm can
+install it (ADR-0005 amended). Both ship in the next release.
 
 ## Phase 5→6 housekeeping — done 2026-09-09
 

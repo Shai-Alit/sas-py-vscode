@@ -512,6 +512,7 @@ step would recover them; it is left for a later slice.
 - [x] Manual items 16.26–16.27 pass on a `.vsix` from the fix (2026-12-17).
 - [x] Adversarial review run and answered; its findings folded in
       (2026-12-17).
+- [x] Merged: PR #292, `25a3c84`, 2026-12-17.
 
 ---
 

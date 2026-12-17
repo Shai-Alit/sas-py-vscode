@@ -113,7 +113,7 @@
     {
       "package": "argparse",
       "license": "PSF-2.0",
-      "why": "argparse 3.x, pulled in by js-yaml 5.5. Same Python Software Foundation licence that argparse 2.x declared as Python-2.0 (allowed above); 3.x uses the newer SPDX id. js-yaml is read only by scripts/check-contracts.mjs and test/unit/contracts.test.ts. Never bundled."
+      "why": "argparse 3.x, pulled in by js-yaml 5.6. Same Python Software Foundation licence that argparse 2.x declared as Python-2.0 (allowed above); 3.x uses the newer SPDX id. js-yaml is read only by scripts/check-contracts.mjs and test/unit/contracts.test.ts. Never bundled."
     }
   ]
 }

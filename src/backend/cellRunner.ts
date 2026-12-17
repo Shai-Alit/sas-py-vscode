@@ -278,8 +278,8 @@ export const FIGURE_FLUSH_BYTES: Uint8Array = encodeSource(FIGURE_FLUSH_SOURCE);
 
 /**
  * The statements that run one cell through the runner, in place of
- * `proc python infile=<fileref>; run;`. `restart` composes with `infile=` the
- * same way it does for a plain run (finding 35). The path is not macro-quoted:
+ * `proc python infile=<fileref>; run;`. It never restarts: the run's
+ * transfer-log step before it does (ADR-0052). The path is not macro-quoted:
  * the server chooses it, and a `&` or `%` in it is accepted as not arising.
  *
  * `grid` gives the DataFrame grid's caps (ADR-0048); absent turns the grid
@@ -288,14 +288,13 @@ export const FIGURE_FLUSH_BYTES: Uint8Array = encodeSource(FIGURE_FLUSH_SOURCE);
  */
 export function cellRunnerStatements(
   filerefName: string,
-  restart: boolean,
   grid?: DataFrameGridLimits,
 ): readonly string[] {
   return [
     `%let ${GRID_ROWS_NAME}=${String(cap(grid?.maxRows))};`,
     `%let ${GRID_COLUMNS_NAME}=${String(cap(grid?.maxColumns))};`,
     `%let ${CELL_PATH_NAME}=%sysfunc(pathname(${filerefName}));`,
-    `proc python ${restart ? "restart " : ""}infile=${CELL_RUNNER_FILEREF_NAME};`,
+    `proc python infile=${CELL_RUNNER_FILEREF_NAME};`,
     "run;",
   ];
 }

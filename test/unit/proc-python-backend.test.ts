@@ -30,6 +30,8 @@ import {
   STARTUP_RESULT_CAPTURE,
   type SubmissionGuard,
   SESSION_RECOVERY,
+  TRANSFER_LOG_CALL,
+  transferLogStep,
 } from "../../src/backend/procPython";
 import { DATAFRAME_GRID_MIME } from "../../src/backend/dataFrameGrid";
 import {
@@ -927,27 +929,30 @@ describe("ProcPythonBackend", () => {
       // without it, the step's own log/SYSCC/file-writes never flush.
       // ADR-0038: the ODS wrapper surrounds both, close-first. ADR-0039: the
       // syntax-check recovery prefix comes before everything. ADR-0043:
-      // notes are off from just after that prefix to the very end.
+      // notes are off from just after that prefix to the very end. ADR-0052:
+      // the transfer-log step comes first inside the wrapper.
       const prefix = SESSION_RECOVERY.length;
       const quiet = prefix + QUIET_NOTES_BEFORE.length;
       const wrapped = quiet + ODS_WRAPPER_BEFORE.length;
+      const user = wrapped + transferLogStep(false).length;
       assert.equal(
         code.length,
-        wrapped + 2 + ODS_WRAPPER_AFTER.length + QUIET_NOTES_AFTER.length,
+        user + 2 + ODS_WRAPPER_AFTER.length + QUIET_NOTES_AFTER.length,
       );
       assert.deepEqual(code.slice(0, prefix), [...SESSION_RECOVERY]);
       assert.deepEqual(code.slice(prefix, quiet), [...QUIET_NOTES_BEFORE]);
       assert.deepEqual(code.slice(quiet, wrapped), [...ODS_WRAPPER_BEFORE]);
-      assert.ok(code[wrapped]?.startsWith("proc python infile="));
-      assert.ok(!code[wrapped]?.includes("restart"));
-      assert.equal(code[wrapped + 1], "run;");
-      assert.deepEqual(code.slice(wrapped + 2), [
+      assert.deepEqual(code.slice(wrapped, user), [...transferLogStep(false)]);
+      assert.ok(code[user]?.startsWith("proc python infile="));
+      assert.ok(!code.some((statement) => statement.includes("restart")));
+      assert.equal(code[user + 1], "run;");
+      assert.deepEqual(code.slice(user + 2), [
         ...ODS_WRAPPER_AFTER,
         ...QUIET_NOTES_AFTER,
       ]);
     });
 
-    it("composes `restart` into the same statement for a fresh namespace", async () => {
+    it("restarts in the transfer-log step for a fresh namespace, not in the user's step (ADR-0052)", async () => {
       const { client, requests } = router({ syscc: "0" });
       const backend = new ProcPythonBackend(
         client,
@@ -969,13 +974,125 @@ describe("ProcPythonBackend", () => {
       );
       assert.ok(submitted !== undefined, "no job was ever submitted");
       const code = (submitted.body as { code: string[] }).code;
-      assert.ok(
-        code[
-          SESSION_RECOVERY.length +
-            QUIET_NOTES_BEFORE.length +
-            ODS_WRAPPER_BEFORE.length
-        ]?.startsWith("proc python restart infile="),
+      // A restart turns `sas2py`'s log hiding back on (Finding 16.12), so
+      // the step that turns it off has to be the one that restarts.
+      const wrapped =
+        SESSION_RECOVERY.length +
+        QUIET_NOTES_BEFORE.length +
+        ODS_WRAPPER_BEFORE.length;
+      const user = wrapped + transferLogStep(true).length;
+      assert.deepEqual(code.slice(wrapped, user), [
+        "proc python restart;",
+        "submit;",
+        TRANSFER_LOG_CALL,
+        "endsubmit;",
+        "run;",
+      ]);
+      assert.match(code[user] ?? "", /^proc python infile=PY\d{6};$/);
+      assert.equal(
+        code.filter((statement) => statement.includes("restart")).length,
+        1,
       );
+    });
+
+    it("turns `sas2py`'s log hiding off without failing on a release that lacks the switch (Finding 16.11)", () => {
+      // `hideLOG(False)` is the documented switch; the `getattr` makes the
+      // call a no-op rather than an `AttributeError` where it is missing.
+      assert.equal(
+        TRANSFER_LOG_CALL,
+        'getattr(SAS, "hideLOG", lambda hide: None)(False)',
+      );
+      assert.deepEqual(transferLogStep(false), [
+        "proc python;",
+        "submit;",
+        TRANSFER_LOG_CALL,
+        "endsubmit;",
+        "run;",
+      ]);
+    });
+
+    it("drops the transfer-log step's prompt lines, and only those (Finding 16.12)", async () => {
+      const { client } = router({
+        syscc: "0",
+        logLines: [
+          line(">>>", "normal"),
+          line(`62   ${TRANSFER_LOG_CALL}`, "source"),
+          line("63   endsubmit;", "source"),
+          line("64   run;", "source"),
+          line(">>>", "normal"),
+          line("step said something", "normal"),
+          line(">>> ", "normal"),
+          line("65   proc python infile=PY000001;", "source"),
+          line(">>>", "normal"),
+          line("user printed", "normal"),
+          line(">>> ", "normal"),
+        ],
+      });
+      const backend = new ProcPythonBackend(
+        client,
+        session(),
+        dialect(),
+        guard(),
+      );
+      await backend.connect();
+      const accepted = accept(
+        await backend.execute(fakeProgram(), { freshNamespace: false }),
+      );
+      const outputs = await collect(accepted.outputs);
+      await accepted.done;
+
+      // Prompts before the call's echo and after the next statement's are
+      // the user's step's own, and stay.
+      assert.deepEqual(texts(outputs), [
+        ">>>\n",
+        "step said something\n",
+        ">>>\n",
+        "user printed\n",
+        ">>> \n",
+      ]);
+    });
+
+    it("shows prompts again after dropped lines inside the transfer-log step", async () => {
+      // The step's end may be among the dropped lines, so the run's own
+      // prompts must not stay hidden. The first page is read before the
+      // second overflows the cap of 3, so the span has begun when the drop
+      // arrives: its own prompt is hidden, and the later ones are not.
+      const { client } = router({
+        syscc: "0",
+        logLines: [
+          line(`62   ${TRANSFER_LOG_CALL}`, "source"),
+          line(">>>", "normal"),
+        ],
+        laterLogPages: [
+          [
+            line("lost", "normal"),
+            line(">>>", "normal"),
+            line(">>>", "normal"),
+            line("after", "normal"),
+          ],
+        ],
+      });
+      const backend = new ProcPythonBackend(
+        client,
+        session(),
+        dialect(),
+        guard(),
+        undefined,
+        { maxBufferedLines: 3 },
+      );
+      await backend.connect();
+      const accepted = accept(
+        await backend.execute(fakeProgram(), { freshNamespace: false }),
+      );
+      const outputs = await collect(accepted.outputs);
+      await accepted.done;
+
+      assert.deepEqual(texts(outputs), [
+        "[1 log line(s) dropped]\n",
+        ">>>\n",
+        ">>>\n",
+        "after\n",
+      ]);
     });
 
     it("puts the SAS log back right after leaving syntax-check mode (Finding 16.7)", async () => {
@@ -3240,7 +3357,7 @@ describe("ProcPythonBackend", () => {
         (request) => request.link.rel === "execute",
       );
       const code = (submitted?.body as { code: string[] }).code;
-      assert.deepEqual(code.slice(0, 10), [
+      assert.deepEqual(code.slice(0, 15), [
         "options nosyntaxcheck;",
         "%if %sysfunc(getoption(obs))=0 %then %do; options obs=max; %end;",
         "proc printto; run;",
@@ -3251,9 +3368,14 @@ describe("ProcPythonBackend", () => {
         "title;footnote;",
         "ods graphics on / outputfmt=png;",
         "ods html5(id=vscode) body='pyviya_ods.htm' options(bitmap_mode='inline' svg_mode='inline');",
+        "proc python;",
+        "submit;",
+        'getattr(SAS, "hideLOG", lambda hide: None)(False)',
+        "endsubmit;",
+        "run;",
       ]);
-      assert.match(code[10] ?? "", /^proc python infile=PY\d{6};$/);
-      assert.deepEqual(code.slice(11), [
+      assert.match(code[15] ?? "", /^proc python infile=PY\d{6};$/);
+      assert.deepEqual(code.slice(16), [
         "run;",
         "ods html5(id=vscode) close;",
         "options &PYVIYA_NOTES;",
@@ -3701,7 +3823,7 @@ describe("ProcPythonBackend: the Python startup snippet (ADR-0041)", () => {
     return { outputs, settled: await accepted.done };
   }
 
-  it("runs the snippet as a restarting step ahead of the user's, which does not restart", async () => {
+  it("runs the snippet as its own step after the restarting transfer-log step, and ahead of the user's (ADR-0052)", async () => {
     const { client, requests } = router({ syscc: "0", startupSyscc: "0" });
     const backend = backendWith(client);
     await backend.connect();
@@ -3719,14 +3841,18 @@ describe("ProcPythonBackend: the Python startup snippet (ADR-0041)", () => {
       ...QUIET_NOTES_BEFORE,
       ...ODS_WRAPPER_BEFORE,
     ]);
-    assert.deepEqual(code.slice(wrapped, wrapped + 4), [
-      `proc python restart infile=${STARTUP_FILEREF_NAME};`,
+    // The snippet runs after the transfer-log step, so a snippet's own
+    // `SAS.hideLOG(True)` holds; neither it nor the user's step restarts.
+    const snippet = wrapped + transferLogStep(true).length;
+    assert.deepEqual(code.slice(wrapped, snippet), [...transferLogStep(true)]);
+    assert.deepEqual(code.slice(snippet, snippet + 4), [
+      `proc python infile=${STARTUP_FILEREF_NAME};`,
       "run;",
       ...STARTUP_RESULT_CAPTURE,
     ]);
-    assert.match(code[wrapped + 4] ?? "", /^proc python infile=PY\d{6};$/);
-    assert.equal(code[wrapped + 5], "run;");
-    assert.deepEqual(code.slice(wrapped + 6), [
+    assert.match(code[snippet + 4] ?? "", /^proc python infile=PY\d{6};$/);
+    assert.equal(code[snippet + 5], "run;");
+    assert.deepEqual(code.slice(snippet + 6), [
       ...ODS_WRAPPER_AFTER,
       ...QUIET_NOTES_AFTER,
     ]);
@@ -3751,9 +3877,7 @@ describe("ProcPythonBackend: the Python startup snippet (ADR-0041)", () => {
     const codes = jobCodes(requests);
     assert.equal(codes.length, 2);
     for (const code of codes) {
-      assert.ok(
-        code.includes(`proc python restart infile=${STARTUP_FILEREF_NAME};`),
-      );
+      assert.ok(code.includes(`proc python infile=${STARTUP_FILEREF_NAME};`));
     }
   });
 
@@ -4028,7 +4152,7 @@ describe("ProcPythonBackend: the Python startup snippet (ADR-0041)", () => {
     assert.deepEqual(upload.rawBody, SNIPPET);
     assert.ok(
       jobCodes(requests)[0]?.includes(
-        `proc python restart infile=${STARTUP_FILEREF_NAME};`,
+        `proc python infile=${STARTUP_FILEREF_NAME};`,
       ),
     );
   });
@@ -4325,6 +4449,7 @@ describe("ProcPythonBackend: a notebook cell displays its result (ADR-0046)", ()
       ...SESSION_RECOVERY,
       ...QUIET_NOTES_BEFORE,
       ...ODS_WRAPPER_BEFORE,
+      ...transferLogStep(false),
       "%let PYVIYA_GRID_ROWS=0;",
       "%let PYVIYA_GRID_COLS=0;",
       `%let PYVIYA_CELL=%sysfunc(pathname(${runFileref}));`,
@@ -4352,13 +4477,13 @@ describe("ProcPythonBackend: a notebook cell displays its result (ADR-0046)", ()
   });
 
   it("writes a cap that is not a whole number of zero or more as 0, so only digits reach SAS", () => {
-    const statements = cellRunnerStatements("PY000001", false, {
+    const statements = cellRunnerStatements("PY000001", {
       maxRows: -1,
       maxColumns: 1.5,
     });
     assert.ok(statements.includes("%let PYVIYA_GRID_ROWS=0;"));
     assert.ok(statements.includes("%let PYVIYA_GRID_COLS=0;"));
-    const unsafe = cellRunnerStatements("PY000001", false, {
+    const unsafe = cellRunnerStatements("PY000001", {
       maxRows: Number.NaN,
       maxColumns: 2 ** 60,
     });
@@ -4419,7 +4544,7 @@ describe("ProcPythonBackend: a notebook cell displays its result (ADR-0046)", ()
     assert.equal(flushResultReads(requests), 0);
   });
 
-  it("restarts through the runner for a fresh namespace", async () => {
+  it("restarts in the transfer-log step, not the runner, for a fresh namespace (ADR-0052)", async () => {
     const { client, requests } = router({ syscc: "0", flushSyscc: "0" });
     const backend = backendWith(client);
     await backend.connect();
@@ -4430,12 +4555,18 @@ describe("ProcPythonBackend: a notebook cell displays its result (ADR-0046)", ()
     const runFileref = assigns(requests)[2] ?? "";
     assert.ok(
       code !== undefined &&
-        cellRunnerStatements(runFileref, true).every((statement) =>
+        cellRunnerStatements(runFileref).every((statement) =>
           code.includes(statement),
         ),
     );
-    assert.ok(
-      code.includes(`proc python restart infile=${CELL_RUNNER_FILEREF_NAME};`),
+    const restartAt = code.indexOf("proc python restart;");
+    const runnerAt = code.indexOf(
+      `proc python infile=${CELL_RUNNER_FILEREF_NAME};`,
+    );
+    assert.ok(restartAt !== -1 && runnerAt > restartAt);
+    assert.equal(
+      code.filter((statement) => statement.includes("restart")).length,
+      1,
     );
   });
 
@@ -4464,7 +4595,7 @@ describe("ProcPythonBackend: a notebook cell displays its result (ADR-0046)", ()
     assert.deepEqual(texts(outputs), ["42\n"]);
     const code = jobCodes(requests)[0] ?? [];
     const startupAt = code.indexOf(
-      `proc python restart infile=${STARTUP_FILEREF_NAME};`,
+      `proc python infile=${STARTUP_FILEREF_NAME};`,
     );
     const runnerAt = code.indexOf(
       `proc python infile=${CELL_RUNNER_FILEREF_NAME};`,
@@ -4966,7 +5097,7 @@ describe("ProcPythonBackend: a run captures its variables for the Variables view
     const [code = []] = jobCodes(requests);
     const helperAt = code.indexOf(VARIABLES_STEP[0] ?? "");
     const userAt = code.findIndex((statement) =>
-      /^proc python restart infile=PY\d{6};$/.test(statement),
+      /^proc python infile=PY\d{6};$/.test(statement),
     );
     assert.ok(userAt !== -1 && helperAt > userAt);
     assert.deepEqual(

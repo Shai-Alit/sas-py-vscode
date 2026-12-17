@@ -6,7 +6,10 @@
   it; Reset Python State's job is unchanged. Amended 2026-10-01 by
   [ADR-0046](0046-notebook-cells-display-their-result.md): a notebook or
   interactive-window cell's job runs the user's file through a cell runner
-  and adds a figure-flush step after it
+  and adds a figure-flush step after it. Amended 2026-12-17 by
+  [ADR-0052](0052-every-run-shows-the-data-transfer-log.md): a run's
+  restart moves into a new step ahead of the snippet's, which no longer
+  restarts; Reset Python State's job is unchanged
 - **Date:** 2026-09-28
 - **Decides:** how a profile's Python startup snippet reaches the
   interpreter, and how it survives the restart that every Run File and

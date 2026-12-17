@@ -8,9 +8,10 @@
  * **This module must never import `vscode`.**
  *
  * A run is: upload the program's bytes to a fresh fileref (`fileref.ts`), submit
- * `proc python infile=<fileref>;` (or, with `freshNamespace`,
- * `proc python restart infile=<fileref>;` — finding 35 measured the two
- * composing in one statement), **followed by a trailing `run;` as a second
+ * `proc python infile=<fileref>;` (with `freshNamespace`, the interpreter is
+ * restarted by the step before it, ADR-0052; finding 35 measured `restart`
+ * composing with `infile=` in one statement, as `reset()` still sends it),
+ * **followed by a trailing `run;` as a second
  * statement in the same job** (ADR-0014 amendment, finding 70 — without it the
  * step never closes, and its log, `SYSCC` and any file it wrote all stay
  * unflushed), as a job (`job.ts`), stream its log (`logStream.ts`) into
@@ -115,6 +116,25 @@
  * file: the job ends `completed` with an empty log, so a run shows only
  * "Finished." and the Variables view finds no snapshot.
  *
+ * ## Every run shows `sd2df`'s and `df2sd`'s own SAS log (ADR-0052)
+ *
+ * `sas2py` hides the SAS log of its data transfers by default: `sd2df` and
+ * `df2sd` send it to `sas2py.log` in WORK while they run. When `sd2df`
+ * fails, the reason, the run's own printed output and its traceback all
+ * land in that file, so the run showed only "Unhandled Python exception"
+ * (Findings 16.7 and 16.9). `SAS.hideLOG(False)` turns the hiding off
+ * (Finding 16.11), and a restart turns it back on (Finding 16.12). So
+ * before the user's step, `execute()`'s job runs
+ * {@link transferLogStep}, which makes that call and takes over the run's
+ * restart; the startup snippet's step and the user's step then never
+ * restart (ADR-0041 amendment). The setting lasts per run: a user's own
+ * `SAS.hideLOG(True)` holds for the rest of that run, and a startup
+ * snippet's only for the run that seeds it. The step's only new visible
+ * lines are bare `>>>` prompts, dropped from its call's `source` echo to
+ * the next statement's; when it restarts, the interpreter banner comes from
+ * it instead of the user's step. `reset()` does not run it: the next run
+ * does.
+ *
  * ## Every run turns SAS notes off while it runs (ADR-0043, 13n)
  *
  * When the last step a `SAS.submit()` runs is `PROC SGPLOT` or
@@ -134,9 +154,12 @@
  * Every Run File and Reset Python State restarts the interpreter, which
  * destroys whatever a startup snippet defined (Finding 12.4). So a job that
  * restarts, and the first job in a session this connect created, run the
- * snippet as its own step: `proc python [restart] infile=PYVSTART; run;`,
- * then {@link STARTUP_RESULT_CAPTURE}, then the user's step, which does not
- * restart. The capture saves the snippet step's `SYSCC` and resets it, so
+ * snippet as its own step: `proc python infile=PYVSTART; run;`, then
+ * {@link STARTUP_RESULT_CAPTURE}, then the user's step. Neither restarts: in
+ * `execute()`'s job the transfer-log step before them does (ADR-0052), and
+ * `reset()`'s job runs the snippet as
+ * `proc python restart infile=PYVSTART;`. The capture saves the snippet
+ * step's `SYSCC` and resets it, so
  * `SYSCC` after the job describes the user's code alone (Finding 12.22). The
  * snippet's log ends before the `source` echo of the user's statement
  * (Finding 12.22), and the capture's first `%let` is echoed in between
@@ -363,6 +386,33 @@ export const SESSION_RECOVERY: readonly string[] = [
   "%if %sysfunc(getoption(obs))=0 %then %do; options obs=max; %end;",
   "proc printto; run;",
 ];
+
+/**
+ * The one Python line of {@link transferLogStep} (ADR-0052). `hideLOG` is
+ * `sas2py`'s documented switch for whether `sd2df` and `df2sd` hide their
+ * SAS log in `sas2py.log` (Finding 16.11). The `getattr` keeps a release
+ * without it from failing every run: the step then does nothing, and
+ * {@link SESSION_RECOVERY}'s `proc printto` still stops a failed `sd2df`
+ * from silencing the session.
+ */
+export const TRANSFER_LOG_CALL =
+  'getattr(SAS, "hideLOG", lambda hide: None)(False)';
+
+/**
+ * The step before the user's that turns `sas2py`'s log hiding off
+ * (ADR-0052). A restart turns the hiding back on (Finding 16.12), so when
+ * the run restarts this step does it, and no later step in the job does.
+ * The statements are the ones Finding 16.12 probed, one to an element.
+ */
+export function transferLogStep(restart: boolean): readonly string[] {
+  return [
+    restart ? "proc python restart;" : "proc python;",
+    "submit;",
+    TRANSFER_LOG_CALL,
+    "endsubmit;",
+    "run;",
+  ];
+}
 
 /** The fileref the profile's Python startup snippet is uploaded to
  * (ADR-0041). Outside the `PYnnnnnn` range {@link FILEREF_NAME_PATTERN}
@@ -638,6 +688,23 @@ function isStartupBoundary(logLine: LogLine): boolean {
     logLine.type === "source" &&
     logLine.line.trimEnd().endsWith(STARTUP_RESULT_CAPTURE[0] ?? "")
   );
+}
+
+/** Whether a log line is the `source` echo of {@link TRANSFER_LOG_CALL}.
+ * From here to the next statement's echo, the step's own bare prompt lines
+ * follow (Finding 16.12). The echo carries SAS's line number in front. */
+function isTransferLogCall(logLine: LogLine): boolean {
+  return (
+    logLine.type === "source" &&
+    logLine.line.trimEnd().endsWith(TRANSFER_LOG_CALL)
+  );
+}
+
+/** Whether a `source` echo is one of {@link transferLogStep}'s own last two
+ * statements, which follow its call's echo. */
+function isTransferLogStepTail(logLine: LogLine): boolean {
+  const text = logLine.line.trimEnd();
+  return text.endsWith("endsubmit;") || text.endsWith(" run;");
 }
 
 /** The one line a run's output gains when the startup snippet failed
@@ -1690,22 +1757,20 @@ export class ProcPythonBackend implements ExecutionBackend {
       if (!written.ok)
         return this.translate(written, "running the program", true);
 
-      // When seeding, the snippet's step does the restart, and the user's
-      // step reuses the interpreter it started (Finding 12.22). A displaying
-      // cell runs through the runner and is followed by the flush (ADR-0046).
-      const restart = opts.freshNamespace && !seeding;
+      // ADR-0052: the transfer-log step does the run's restart, since a
+      // restart would turn `sas2py`'s log hiding back on (Finding 16.12).
+      // The snippet's step and the user's then reuse the interpreter it
+      // started (Finding 12.22). A displaying cell runs through the runner
+      // and is followed by the flush (ADR-0046).
       const userStep = display
         ? [
-            ...cellRunnerStatements(filerefName, restart, opts.dataFrameGrid),
+            ...cellRunnerStatements(filerefName, opts.dataFrameGrid),
             ...FIGURE_FLUSH_STEP,
           ]
-        : [
-            `proc python ${restart ? "restart " : ""}infile=${filerefName};`,
-            "run;",
-          ];
+        : [`proc python infile=${filerefName};`, "run;"];
       const startupStep = seeding
         ? [
-            `proc python ${opts.freshNamespace ? "restart " : ""}infile=${STARTUP_FILEREF_NAME};`,
+            `proc python infile=${STARTUP_FILEREF_NAME};`,
             "run;",
             ...STARTUP_RESULT_CAPTURE,
           ]
@@ -1735,7 +1800,10 @@ export class ProcPythonBackend implements ExecutionBackend {
       // the recovery prefix to the end, so a `SAS.submit()` graph cannot
       // turn the step's stdout and traceback into `note` lines (ADR-0043,
       // Finding 13.1). The snippet boundary's `source` echo is unaffected
-      // (Finding 13.2).
+      // (Finding 13.2). The transfer-log step comes first inside the
+      // wrapper, ahead of the snippet's, so a snippet's own
+      // `SAS.hideLOG(True)` holds for the run that seeds it; the next run
+      // turns the hiding off again (ADR-0052).
       const job = await createJob(
         this.client,
         this.session,
@@ -1743,6 +1811,7 @@ export class ProcPythonBackend implements ExecutionBackend {
           ...SESSION_RECOVERY,
           ...QUIET_NOTES_BEFORE,
           ...ODS_WRAPPER_BEFORE,
+          ...transferLogStep(opts.freshNamespace),
           ...startupStep,
           ...userStep,
           ...(capture ? VARIABLES_STEP : []),
@@ -1771,6 +1840,10 @@ export class ProcPythonBackend implements ExecutionBackend {
       // with the cell's.
       let inStartup = seeding;
       let boundarySeen = false;
+      // ADR-0052: from the transfer-log call's echo to the next statement's,
+      // the step's bare prompt lines are dropped (Finding 16.12). Only
+      // prompts: anything else it logs is still shown.
+      let inTransferLogStep = false;
       let inFlush = false;
       const flushLines: string[] = [];
       // 14c: after the snapshot step's echo, every line is the helper's,
@@ -1791,11 +1864,25 @@ export class ProcPythonBackend implements ExecutionBackend {
       };
       for await (const event of stream.events) {
         if (event.kind === "dropped") {
+          // The step's end may be among the dropped lines: show prompts
+          // again rather than risk hiding the rest of the run's.
+          inTransferLogStep = false;
           if (inStartup) showStartupLines();
           if (!inFlush && !inVariables)
             relay.push(droppedLinesOutput(event.lines));
           continue;
         }
+        if (isTransferLogCall(event.line)) {
+          inTransferLogStep = true;
+        } else if (
+          inTransferLogStep &&
+          event.line.type === "source" &&
+          !isTransferLogStepTail(event.line)
+        ) {
+          inTransferLogStep = false;
+        }
+        if (inTransferLogStep && PROMPT_LINES.has(event.line.line.trim()))
+          continue;
         if (seeding && !boundarySeen && isStartupBoundary(event.line)) {
           boundarySeen = true;
           inStartup = false;

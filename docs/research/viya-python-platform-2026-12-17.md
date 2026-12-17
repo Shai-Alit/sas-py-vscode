@@ -2,7 +2,7 @@
 
 **Date:** 2026-12-17
 **Status:** research only. This is input to decisions, not a decision. No
-phase, slice or ADR was created, and none of the probes in §14 has been run.
+phase, slice or ADR was created. Only the read-only probes in §14 have run (§14.1).
 Nothing here is a probe finding. Where this memo cites a finding, the finding
 is the evidence; where it cites the web, the claim is a documented shape and
 stays a hypothesis until a probe confirms it (`CLAUDE.md`, "Don't guess about
@@ -611,10 +611,14 @@ demonstrated demand.
 
 ## 14. Suggested probes
 
-None has been run. Each is phrased as the question it settles. When one runs,
-its result is recorded as a numbered finding in the phase file current at
-that time, in the same pull request as anything relying on it, not in this
-memo.
+The read-only probes (P7, P11, P12, P13, P15 and the `GET` half of P10) ran
+on 2026-12-17. §14.1 has their results. None of the others has run.
+
+Each probe is phrased as the question it settles. A probe that settles its
+question for the code that will rely on it becomes a numbered finding in the
+phase file current at that time, in the same pull request as that code. §14.1
+explains why the 2026-12-17 results are recorded here rather than as
+findings.
 
 - **Read-only** probes are `GET`s.
 - **Runs code** probes submit a job to a compute session or call a CAS
@@ -654,6 +658,82 @@ type of printed lines, and deleting the file between runs.
 **What P1 covers.** DATE, DATETIME and TIME; special missing `.A`–`.Z`;
 NaN and NaT; multibyte UTF-8; blank-padded and 32,767-character strings; a
 3,000-column frame; a long table name; and peak memory on a large table.
+
+### 14.1 Results of the read-only probes, 2026-12-17
+
+**Recorded here, not as findings.** The probe token had assumed the
+`SASAdministrators` group (checked from its scope claim, without printing
+it). So every result below shows what an **administrator** can reach. It
+does not answer P10–P13's actual question, which is whether an **ordinary
+user** can. No code relies on these results yet. When one of Part B's items
+is scoped, re-run its probe with an ordinary user's token and record the
+result as a finding in that phase's file.
+
+All of these were `GET`s against one Viya 4 deployment. Nothing was created
+or changed.
+
+- **P7 (compute contexts).** `GET /compute/contexts` returns 13 contexts,
+  and `GET /compute/contexts/{id}` was read with
+  `application/vnd.sas.compute.context+json` for each.
+  - No context resource carries any Python-specific field.
+  - The keys seen are `attributes` (for example `reuseServerProcesses`,
+    `runServerAs`), `environment` (`options`, `autoExecLines`),
+    `launchContext` and, on the SAS Studio context, `resources`.
+  - Nothing in any context's JSON mentions Python, a `*PYPATH` variable or
+    a GPU.
+  - **Settled for this deployment:** a client cannot learn a context's
+    interpreter or packages from the context resource. It still has to run
+    the environment probe (Finding 10.6). That is the gap Part A §7 item 1
+    proposes to close.
+- **P15 (GPU).** `GET /launcher/contexts?limit=50` returns 23 launcher
+  contexts. None of their JSON mentions `gpu` or `nvidia`, and neither did
+  any compute context. **Settled for this deployment:** no GPU-configured
+  launcher context exists. Whether one *could* be configured is not settled.
+- **P10 (models, read-only half).**
+  - `GET /modelRepository/repositories` → `200`, 4 repositories.
+  - `GET /microanalyticScore/modules` → `200`, 242 modules. The items carry
+    `language`, `stepIds`, `scope` and `revision`.
+  - Ordinary-user access is **not settled**.
+- **P9 (read-only part, not the probe itself).**
+  - `GET /jobExecution/jobs?limit=1` → `200`.
+  - The items carry `state`, `elapsedTime`, `heartbeatInterval`,
+    `heartbeatTimeStamp`, `logLocation`, `results`, `jobRequest` and
+    `submittedByApplication`, which is the material a Jobs view would list.
+  - The collection advertises `submitJob`, `submitJobs` and `updateStates`.
+  - Whether a job survives its client disconnecting still needs the
+    runs-code probe.
+- **P11 (scheduling).** Both services exist and respond on this Viya 4
+  deployment, although developer.sas.com does not list them.
+  - `GET /jobFlowScheduling/` (`application/vnd.sas.api+json`) → `200`. It
+    advertises `createScheduler`, `getScheduledFlows`, `triggerFlow`,
+    `getFlowInstances`, `createFlow` and related links.
+  - `/jobFlowScheduling/flows` → 7 flows, whose items carry `triggers`,
+    `triggerType`, `scheduleId`, `schedulerId`, `jobs`, `dependencies`.
+  - `/jobFlowScheduling/jobs` → 26 jobs, carrying `jobRequestUri` and
+    `priority`.
+  - `GET /scheduler/` advertises `jobs`, `createJob`, `history`.
+  - `/scheduler/jobs` → 89 jobs, carrying `request`, `triggers`, `runAs`,
+    `jobTimeOut`.
+  - Ordinary-user access is **not settled**.
+- **P12 (credentials, without secrets).** `GET /credentials/` advertises only
+  `domains`. `GET /credentials/domains` → `200`, 113 domains, whose items
+  carry `id`, `type`, `description` and timestamps. No `.../secrets`
+  endpoint was called. Ordinary-user access, and whether a user can list
+  their own entries, are **not settled**.
+- **P13 (catalog).**
+  - `GET /catalog/search?q=CLASS` with
+    `Accept: application/vnd.sas.collection+json` → **`406 Not
+    Acceptable`**.
+  - The same request with `application/json`, `*/*` or
+    `application/vnd.sas.metadata.search.collection+json` → `200`. The
+    response is typed `application/vnd.sas.metadata.search.collection+json`.
+    It held 195 hits, whose items carry `name`, `type`, `typeLabel`,
+    `score`, `attributes` and `registeredType`.
+  - `GET /catalog/instances` → `200`, 331,939 instances.
+  - This is a documentation-versus-server point worth keeping: catalog
+    search has its own collection media type and refuses the generic one.
+  - Stored table profiles (`level=dataDictionaryAndProfile`) and
+    ordinary-user access are **not settled**.
 
 **Source reads, not probes**, which settle claims in this memo:
 

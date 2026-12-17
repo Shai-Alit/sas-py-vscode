@@ -56,6 +56,7 @@ as the restart.** A restarting job becomes:
 ```sas
 options nosyntaxcheck;                                  /* ADR-0039 */
 %if %sysfunc(getoption(obs))=0 %then %do; options obs=max; %end;
+proc printto; run;                                      /* ADR-0039, 2026-12-17 */
 <ADR-0038's ODS wrapper>
 proc python restart infile=PYVSTART; run;               /* snippet */
 %let PYVIYA_STARTCC=&syscc; %let syscc=0;

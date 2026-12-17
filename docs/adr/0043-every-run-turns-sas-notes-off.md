@@ -40,6 +40,7 @@ setting back.** A Run File job becomes:
 ```sas
 options nosyntaxcheck;                                  /* ADR-0039 */
 %if %sysfunc(getoption(obs))=0 %then %do; options obs=max; %end;
+proc printto; run;                                      /* ADR-0039, 2026-12-17 */
 %let PYVIYA_NOTES=%sysfunc(getoption(notes));           /* this ADR */
 options nonotes;                                        /* this ADR */
 <ADR-0038's ODS wrapper>

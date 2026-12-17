@@ -476,13 +476,51 @@ final code. 16.24 confirms a drag within a view moves and never uploads.
 [#288](https://github.com/Shai-Alit/sas-py-vscode/pull/288) (squash
 `b835b8f`; [GitHub Release](https://github.com/Shai-Alit/sas-py-vscode/releases/tag/v0.1.10)).
 
+### Post-release fix: a failed `sd2df` silenced the session, 2026-12-17
+
+**Found** while running manual item 7.39 for the 1.0 audit. A run of
+`docs/data-access.md`'s pass-through example, whose `mydb` library did
+not exist, ended "Finished with an error" with no traceback. Every later
+run in that session showed only "Finished.", printed nothing, and the
+Variables view said the run's variables could not be read.
+
+**Cause (Finding 16.7).** `SAS.sd2df` redirects the log to `sas2py.log`
+with `proc printto` while it reads, and raises before restoring it when
+the read fails. Every later job's log went into that file: the jobs ended
+`completed` with zero log lines. Finding 13.41 had seen the symptom in
+October and recorded it as a hang. The compute log API was ruled out
+(Finding 16.8).
+
+**Fix.** `SYNTAX_CHECK_RECOVERY` becomes `SESSION_RECOVERY` and gains
+`proc printto; run;` after its two option lines, so every job (run,
+reset, environment probe, inspection) puts the log back at its default
+before anything else runs (ADR-0039 amended). It is a step, so it has to
+follow `options nosyntaxcheck;`, or a session still in syntax-check mode
+would skip it (adversarial review). `docs/troubleshooting.md` gets an entry for the run
+that fails, whose own traceback is still in the file, with a step that
+prints it. A unit test pins the reset's place in each job, and
+the two tests that pin the probed SAS text gain the line.
+
+**Not done (scope):** reading `sas2py.log` back into the failed run's
+own output. It would need a second step after the user's, and the file
+also holds `sd2df`'s ordinary socket notes. Nor does the failing run put
+the log back after the user's step, so that run's figure flush and
+Variables snapshot also go into the file, and its Variables view still
+shows "could not be read". A second `proc printto; run;` after the user's
+step would recover them; it is left for a later slice.
+
+- [x] Manual items 16.26–16.27 pass on a `.vsix` from the fix (2026-12-17).
+- [x] Adversarial review run and answered; its findings folded in
+      (2026-12-17).
+
 ---
 
 ## Probe findings
 
 Numbered phase-scoped as `16.x` (`CLAUDE.md`'s 2026-09-09 rule), starting
 at 16.1; nothing here continues another phase's sequence. All on `verde`
-(Viya 4), 2026-12-16, as an ordinary user.
+(Viya 4), 2026-12-16, as an ordinary user. Findings 16.7 and 16.8 were
+added 2026-12-17 by the post-release fix in the Runbook.
 
 ### Finding 16.1 — On the SAS Server, names clash exactly, and a file blocks a folder (2026-12-16)
 
@@ -607,3 +645,61 @@ note. The adapter's `readNameVerdict` reads a missing body as "go ahead",
 so nothing changes. **Not settled:** whether the difference comes from the
 request's `Accept` header or a server change, and whether the clash answer
 changed too.
+
+### Finding 16.7 — A failed `SAS.sd2df` leaves the SAS log redirected for the rest of the session (2026-12-17)
+
+**Documented.** SAS's `PROC PRINTTO`: `log=` sends the log to a file, and
+`proc printto; run;` with no options sends it back to its default.
+Nothing documents `sd2df`'s redirect. Finding 13.41 saw the log stop at it
+and the next job end with an empty log.
+
+**Observed (`verde`, 2026-12-17; in the SAS Viya MCP server's compute
+session, and read back with `GET`s from this extension's own session):**
+
+- `sd2df` runs `proc printto log=<WORK>/sas2py.log`, reads the table over
+  a socket, then puts the log back.
+- On a view over an unassigned library its reading step fails
+  (`ERROR: Libref NOLIB is not assigned.`), and `sas2py.py`'s `sd2df`
+  raises `ValueError: invalid literal for int() with base 10: '.'` before
+  putting the log back. The job ends `error` (`1012`). Its log stops at
+  the `proc printto` line; the errors and the traceback are in
+  `sas2py.log`.
+- Every later job in the session ends `completed`, condition code `0`,
+  with **0 log lines**. In this extension that run shows only
+  "Finished.", and the Variables view logs that the snapshot's start
+  never appeared.
+- A job that starts with `proc printto; run;` logs normally again; its
+  echo arrives typed `source`, as `sd2df`'s own `proc printto` echo does
+  (Finding 16.8's log). The
+  interpreter's state survives ("Resuming Python state") and `sd2df`
+  works again (19 rows of `sashelp.class`).
+- That job can print the file with
+  `data _null_; infile "%sysfunc(pathname(work))/sas2py.log"; input; put _infile_; run;`,
+  which shows the `ERROR` lines and the traceback.
+
+**What this establishes.** One failed `sd2df` silences a session until it
+ends, and a `proc printto; run;` at the start of each job recovers it.
+ADR-0039's prefix now ends with it. The probe ran it as a job's first
+line; the order the extension submits, after `options nosyntaxcheck;`, is
+exercised by manual item 16.26.
+
+**Not settled.** Whether Finding 13.41's invalid column names fail by the
+same path (likely, not re-probed), and whether `df2sd` can fail the same
+way.
+
+### Finding 16.8 — A compute job's log pages intact across a `proc printto` redirect (2026-12-17)
+
+**Earlier findings.** Findings 47 and 48 (`docs/phases/phase-2b.md`): a
+job's log is a paged collection of typed lines, and
+`GET …/jobs/{id}/log?start=N&limit=L&timeout=T` long-polls. `logStream.ts`
+advances `start` by the items it was sent.
+
+**Observed (`verde`, 2026-12-17, `GET`s only).** A job that printed,
+called `sd2df` on 300,000 rows and printed again was read while it ran,
+the way `logStream.ts` reads it (`limit=200`, `timeout=10`, `start`
+advanced by items returned). Four polls gave 55 lines; the finished log
+read whole also had 55, with every line at the same position. Paging the
+finished log at `limit=5` gave the same.
+
+**What this establishes.** The log reader is not why output went missing
+after an `sd2df`; Finding 16.7 is.

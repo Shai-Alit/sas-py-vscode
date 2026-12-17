@@ -10,6 +10,17 @@ called out under **Changed** with a migration note.
 
 ## [Unreleased]
 
+### Fixed
+
+- **A failed `SAS.sd2df` no longer silences every later run.** When
+  `sd2df` could not read a table, for example a view over a library that
+  is not assigned, the session's SAS log stayed redirected to a file. Every
+  later run then showed only "Finished.", printed nothing, and the
+  Variables view could not read its variables, until you disconnected.
+  Each run now puts the log back first. The run that fails still shows no
+  traceback and no variables; the troubleshooting guide shows how to print
+  the traceback.
+
 ## [0.1.10] - 2026-12-16
 
 ### Added

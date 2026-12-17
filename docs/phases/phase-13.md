@@ -3492,6 +3492,14 @@ hangs, and so does every later run in that session.
 
 **Not settled.** Whether `options validvarname=any` avoids it.
 
+> **2026-12-17:** Finding 16.7 (`docs/phases/phase-16.md`) found that a
+> failed `sd2df` raises before it restores the log it redirected, which
+> leaves every later job's log empty. That is likely the mechanism here
+> too, but it was not re-probed, and this finding's second job ended in
+> error where 16.7's later jobs ended `completed`. Every job now puts the
+> log back at its start (ADR-0039 amended). Column names still have to be
+> valid SAS names for `sd2df` to read them.
+
 ### Finding 13.42 — The bridge's table and macro-variable calls, run as the extension runs them (2026-10-02)
 
 **Documented.** `SAS.symget` and `SAS.symput` read and set a macro

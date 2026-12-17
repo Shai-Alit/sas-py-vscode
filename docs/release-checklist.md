@@ -122,11 +122,11 @@ A `workflow_dispatch` run executes `build` only and never publishes — see
 Leave the heading text exactly `## [X.Y.Z] - ...` — the workflow's notes
 extractor matches a line that starts with `## [X.Y.Z]`.
 
-☐ **D2.** Set `version` in `package.json` to `X.Y.Z`. While here, decide
-whether this release is a `"preview": true` (marketplace shows a preview badge
-and a caveat). It stays on: there will be no 1.0.0, since SAS is folding these
-features into its own extension (`PRODUCTION_PLAN.md` §8's 2026-10-02
-amendment). Note that this is the
+☐ **D2.** Set `version` in `package.json` to `X.Y.Z`, chosen by semantic
+versioning: a change that breaks a command, a setting or a saved connection
+profile is a new major version. `"preview": true` came out of `package.json`
+with 1.0.0 (`PRODUCTION_PLAN.md` §8's 2026-12-17 amendment) and stays out.
+That field is the
 Marketplace _Preview_ flag, not the pre-release channel — this project has never
 published with `vsce publish --pre-release`, and the two are not interchangeable.
 

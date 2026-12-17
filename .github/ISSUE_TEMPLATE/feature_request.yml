@@ -7,8 +7,8 @@ body:
       value: |
         Check [PRODUCTION_PLAN.md](https://github.com/Shai-Alit/sas-py-vscode/blob/main/PRODUCTION_PLAN.md)
         first — §3.1 tracks feature parity with the SAS extension, and your idea
-        may already be scheduled. Saying it matters to you is still useful; the
-        phase order after v0.1.0 is driven by demand.
+        may already be scheduled. Saying it matters to you is still useful; what
+        gets built next is driven by demand.
   - type: textarea
     id: problem
     attributes:

@@ -348,7 +348,12 @@ recommendation, not a dependency lock._
   `notebookKernel<X>`-style keyword VS Code's own guide recommends for
   discoverability. **Done** — `src/notebook/notebookController.ts`
   (`registerNotebookController`, wired from `src/extension.ts`); the
-  `notebookKernelPython` keyword was added to `package.json`. Real execution
+  `notebookKernelPython` keyword was added to `package.json`. **Corrected
+  2026-12-17 (v1.0.0 release) to `notebookKernelJupyterNotebook`:** the
+  kernel picker's Marketplace search is `@tag:notebookKernel` plus the
+  notebook *type* in PascalCase (`jupyter-notebook`), not the language, as
+  VS Code's own workbench bundle shows and the guide's `github-issues`
+  example implies, so the old keyword never matched. Real execution
   against a Viya session is explicitly out of scope here — 9b's own slice,
   gated on the `backends`/`backendFor` refactor (Plan, above) — so the
   controller's `executeHandler` is a deliberate, honest placeholder: every

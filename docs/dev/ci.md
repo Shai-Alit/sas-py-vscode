@@ -709,7 +709,7 @@ tag is their first exercise.
   and uploads `site/` as a short-lived artifact for reviewers; nothing
   publishes it. A hosted site was in slice 5c's original scope but was not
   built, and is **not currently planned** (Phase 5→6 boundary, 2026-09-09) —
-  pre-1.0 effort is going to features. If revisited it is a standalone task,
+  effort is going to features. If revisited it is a standalone task,
   not a phase slice.
 - **The live tier** — it needs a real Viya deployment and credentials, and it
   never runs in default CI. See `docs/dev/testing.md`.

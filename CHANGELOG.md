@@ -10,6 +10,8 @@ connection profile comes only in a new major version, called out under
 **Changed** with a migration note. Before `1.0.0`, a minor version could carry
 one.
 
+## [Unreleased]
+
 ## [1.0.0] - 2026-12-17
 
 ### Changed

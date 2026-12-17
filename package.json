@@ -2,7 +2,7 @@
   "name": "python-on-viya",
   "displayName": "Python on Viya",
   "description": "Run Python files and Jupyter notebooks on SAS Viya, in Viya's managed Python environment, with no local Python needed. Works with pandas, SWAT/CAS and SAS libraries.",
-  "version": "1.0.0",
+  "version": "1.0.1-dev",
   "publisher": "shai-alit",
   "license": "Apache-2.0",
   "author": "Sean Ford",

@@ -329,54 +329,34 @@ in
 `docs/phases/phase-16.md`'s "a failed `sd2df` shows its own error"
 Runbook entry.
 
-**`v1.0.0` is being prepared (Sean's call, 2026-12-17), resumed now that
-the slice above has merged.** SAS's own extension may take over some of these features,
-but that will take years. Until then this is the main Python development
+**`v1.0.0` shipped 2026-12-17 (Sean's call): Python on Viya is out of
+preview.** SAS's own extension may take over some of these features, but
+that will take years. Until then this is the main Python development
 extension for Viya, and the place where improvements for the SAS extension
 are tried first. The decision and the audit against the 1.0 criteria are
-`PRODUCTION_PLAN.md` §8's 2026-12-17 amendment: every criterion held
-except two unrun manual rows. Already on `main`:
+`PRODUCTION_PLAN.md` §8's 2026-12-17 amendment. Release PR
+[#297](https://github.com/Shai-Alit/sas-py-vscode/pull/297) (squash
+`89de77c`), tag `v1.0.0`,
+[GitHub Release](https://github.com/Shai-Alit/sas-py-vscode/releases/tag/v1.0.0).
+The VS Marketplace finished its extension validation the same day with no
+issues, and 1.0.0 is on the Marketplace and Open VSX, without the Preview
+flag. Sean ran the post-publish install (D7).
 
-- that amendment;
-- the corrected `docs/data-access.md` example and its "Trying it without
-  a database" DuckDB walkthrough;
-- the rewritten manual item 7.39;
-- the `docs/variables.md` paragraph for the Phase 14 loose end users meet.
+- **What 1.0.0 is:** 0.1.10 plus the semver promise (a change that breaks
+  a command, a setting or a saved connection profile comes only in a new
+  major version) and the two `sd2df` fixes (PRs #292 and #296).
+- **Listing refresh:** a new description, keywords and categories, and a
+  README title and Features list. The kernel-picker keyword was corrected
+  to `notebookKernelJupyterNotebook` (`phase-9.md`).
+- **The two unrun manual rows passed** before the release: 7.39 and 8.25
+  (Sean).
+- **Release-workflow dry run** passed on `release/v1.0.0` first, the first
+  build under `@vscode/vsce` 4 and `ovsx` 1.5 (PR #291).
+- `main` is bumped to `1.0.1-dev` with a fresh `[Unreleased]` section
+  (D8). The `git stash` draft ("release/v1.0.0 prep (uncommitted)") is
+  superseded and can be dropped.
 
-The release branch, still to be cut from `main`, carries only the edits
-that must not land before the release:
-
-- **`package.json`:** `version` becomes `1.0.0`, and `"preview": true` is
-  removed.
-- **`CHANGELOG.md`:** the preamble's "Until `1.0.0`…" sentence becomes the
-  semver promise. A breaking change to a command, a setting or a saved
-  connection profile comes only in a new major version, with a migration
-  note. `[Unreleased]` becomes `## [1.0.0] - <date>`, with a **Changed**
-  entry saying it is out of preview and that 1.0.0 adds that promise and
-  the `sd2df` fixes already under `[Unreleased]`, nothing else.
-- **`README.md`:** the "Status: preview" banner becomes "Status: 1.0,
-  maintained", with the same promise.
-- **`.github/ISSUE_TEMPLATE/feature_request.yml`:** "the phase order after
-  v0.1.0 is driven by demand" becomes "what gets built next is driven by
-  demand".
-- **`docs/release-checklist.md` D2:** pick the version by semver; preview
-  came out with 1.0.0 and stays out.
-
-Done on branch `release/v1.0.0`, 2026-12-17: the edits above (plus the
-lockfile's version); a Marketplace listing refresh (description, keywords,
-categories, and a README title and Features list), with the kernel-picker
-keyword corrected to `notebookKernelJupyterNotebook` (`phase-9.md`); and manual items 7.39 and 8.25 ticked (both passed,
-Sean), with their outcome in the §8 amendment. 7.39 now names its code
-block. The stash draft is superseded and can be dropped.
-
-Docs checks and the adversarial review (in a subagent) are done and
-folded in. To finish: the PR; a release-workflow dry run
-(`docs/release-checklist.md` "Dry run") on `release/v1.0.0`, since
-`"preview"` is packaging metadata and 1.0.0 is the first release packaged
-and published with `@vscode/vsce` 4 and `ovsx` 1.5 (PR #291); then
-D4–D8.
-
-1.0.0 waited for the `sd2df` error slice (Sean's call); it ships in it.
+Nothing is planned next.
 
 **Also open, 2026-12-17:**
 

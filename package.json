@@ -1117,7 +1117,7 @@
     "@eslint/js": "10.0.1",
     "@types/mocha": "10.0.10",
     "@types/node": "22.18.13",
-    "@types/react": "19.3.3",
+    "@types/react": "19.3.4",
     "@types/react-dom": "19.3.0",
     "@types/sinon": "22.0.2",
     "@types/vscode": "1.104.0",
@@ -1136,12 +1136,12 @@
     "mocha": "12.0.3",
     "msw": "2.15.0",
     "ovsx": "1.5.0",
-    "prettier": "3.10.2",
+    "prettier": "3.10.3",
     "react": "19.3.1",
     "react-dom": "19.3.1",
     "sinon": "22.1.0",
     "typescript": "6.0.3",
-    "typescript-eslint": "8.75.0",
+    "typescript-eslint": "8.76.0",
     "vitepress": "1.6.4"
   },
   "overrides": {
